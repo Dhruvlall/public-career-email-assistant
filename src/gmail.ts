@@ -22,7 +22,7 @@ const secret = () => randomBytes(32).toString("base64url");
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
 type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean; summaryReturn?:boolean };
 type ApprovedDraft = MailDraft & { id:string; expires:number };
-type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string}; };
+type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string;browser?:boolean}; };
 type GoogleHeader = { name?: string; value?: string };
 type GooglePart = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GooglePart[]; headers?: GoogleHeader[] };
 type GoogleMessage = { id?: string; snippet?: string; payload?: GooglePart };
@@ -202,7 +202,7 @@ export function simpleMailPlan(input:string,zone="UTC",now=new Date()):{query:st
   return {query,focus:"Key points, actions, dates"};
 }
 
-export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch, emailModel=createEmailModel()) {
+export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch, emailModel=createEmailModel(), browserMode=process.env.EMAIL_MODEL_PROVIDER==="browser") {
   let origin = "";
   try {
     const uri = new URL(config.redirectUri);
@@ -242,11 +242,11 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     });
   }
 
-  const modelName=emailModel.provider||"AI model";
+  const modelName=browserMode?"Qwen · on-device":emailModel.provider||"AI model";
   const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail/agent">AI email agent</a><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a><a class="button" href="/gmail/compose">Compose email</a><a href="/account">My account</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of Gmail</button></form><small>${session.canSend?"Read and send enabled. Each message requires a review and explicit approval.":"Read-only access. Sending requires separate permission."} Messages cannot be deleted or edited.</small></section>`;
   const login = () => `<section><h2>Connect your Gmail</h2><p>Search your own mailbox by sender, subject, date or keyword, and open any matching email for its summary. Also read existing LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. See the <a href="/privacy">privacy notice</a> before connecting. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
 
-  const aiWelcome=(session?:Session)=>`<section><h2>AI Email Agent</h2><p><strong>Assistant:</strong> What would you like me to find and summarize in your Gmail?</p><p class="muted">Example: “Summarize every email”, “What emails need a reply?” or “Summarize emails about interviews from last week”.</p>${!emailModel.enabled?`<p class="notice">${escape(modelName)} not connected. The project administrator must enable the configured model before AI requests can run.</p>`:""}${session?`<form method="post" action="/gmail/search"><label for="ai-q">Message the agent</label><textarea id="ai-q" name="q" rows="4" maxlength="200" placeholder="Summarize every email in my inbox" required></textarea><input type="hidden" name="action" value="ai-summary"><label><input style="width:auto" type="checkbox" name="aiConsent" value="yes" required> Allow the requested email text and search request to be processed by ${escape(modelName)} for this run. <a href="/privacy">Privacy notice</a></label><button ${emailModel.enabled?"":"disabled"}>Send message</button></form><p class="muted">Read-only. The AI beta processes up to ${modelName==="Qwen · Ollama"?200:500} matching messages per request, with bounded text per message. The agent cannot send, edit or delete messages. <a href="/gmail">Use the local summary instead</a>.</p>`:`<form method="post" action="/auth/google"><input type="hidden" name="return" value="agent"><button>Connect Gmail to chat</button></form><p class="muted">Connect your own authorized Google test account first. The agent cannot access anyone else's mailbox.</p>`}</section>`;
+  const aiWelcome=(session?:Session)=>browserMode?`<section><h2>AI Email Agent</h2><p>The free Qwen model runs in your browser. <a href="/#summary">Open the email chat</a>.</p></section>`:`<section><h2>AI Email Agent</h2><p><strong>Assistant:</strong> What would you like me to find and summarize in your Gmail?</p><p class="muted">Example: “Summarize every email”, “What emails need a reply?” or “Summarize emails about interviews from last week”.</p>${!emailModel.enabled?`<p class="notice">${escape(modelName)} not connected. The project administrator must enable the configured model before AI requests can run.</p>`:""}${session?`<form method="post" action="/gmail/search"><label for="ai-q">Message the agent</label><textarea id="ai-q" name="q" rows="4" maxlength="200" placeholder="Summarize every email in my inbox" required></textarea><input type="hidden" name="action" value="ai-summary"><label><input style="width:auto" type="checkbox" name="aiConsent" value="yes" required> Allow the requested email text and search request to be processed by ${escape(modelName)} for this run. <a href="/privacy">Privacy notice</a></label><button ${emailModel.enabled?"":"disabled"}>Send message</button></form><p class="muted">Read-only. The AI beta processes up to ${modelName==="Qwen · Ollama"?200:500} matching messages per request, with bounded text per message. The agent cannot send, edit or delete messages. <a href="/gmail">Use the local summary instead</a>.</p>`:`<form method="post" action="/auth/google"><input type="hidden" name="return" value="agent"><button>Connect Gmail to chat</button></form><p class="muted">Connect your own authorized Google test account first. The agent cannot access anyone else's mailbox.</p>`}</section>`;
   const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button name="action" value="summary">Ask for summaries</button> <button class="secondary" name="action" value="search">Find emails</button></form><form method="post" action="/gmail/search"><input type="hidden" name="q" value="Summarize every email"><button name="action" value="summary">Summarize all emails</button></form><small>Ask for summaries automatically processes every matching email in batches. Only your connected mailbox is searched.</small></section>`;
   async function listing(res: ServerResponse, session: Session, query: string, title: string, pageToken="",displayQuery="") {
     const params = new URLSearchParams({ maxResults: "10", q: query });
@@ -280,14 +280,14 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
 
   async function summaryBatch(req:IncomingMessage,res:ServerResponse,session:Session){
     const fields=await form(req,6144);
-    const request=(fields.get("q")??"").trim(), token=fields.get("pageToken")??"", ai=fields.get("mode")==="ai";
+    const request=(fields.get("q")??"").trim(), token=fields.get("pageToken")??"", browser=fields.get("mode")==="browser", ai=fields.get("mode")==="ai"||browser;
     const respond=(status:number,data:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(data));};
     if(!request||request.length>200||!validPageToken(token)){respond(400,{error:"Invalid summary request"});return;}
     const zone=(fields.get("zone")??"UTC").slice(0,80);
     const simple=simpleMailPlan(request,zone);
     let query=simple?simple.query:summaryMailQuery(request),focus="",stage="gmail_search";
     if(ai){
-      if(!emailModel.enabled||!session.aiRun||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to AI processing first."});return;}
+      if((browser?!browserMode:browserMode||!emailModel.enabled)||!session.aiRun||Boolean(session.aiRun.browser)!==browser||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to AI processing first."});return;}
       if(aiActive>=2||aiSessions.has(session)){respond(429,{error:"AI agent is busy; resume shortly."});return;}
       const day=Math.floor(Date.now()/86400000);if(day!==aiDay){aiDay=day;aiCalls=0;}
       if(aiCalls>=100||session.aiRun.pages>=100){respond(429,{error:"AI beta processing limit reached."});return;}
@@ -296,11 +296,11 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     try{
     if(ai){
       const run=session.aiRun!;
-      if(!run.focus){stage="model_plan";const plan=simpleMailPlan(request,run.zone)||await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
+      if(!run.focus&&!browser){stage="model_plan";const plan=simpleMailPlan(request,run.zone)||await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
       query=run.query;focus=run.focus;
     }
     stage="gmail_search";
-    const batchSize=ai?(modelName==="Qwen · Ollama"?2:5):10;
+    const batchSize=ai?(browser||modelName==="Qwen · Ollama"?2:5):10;
     const params=new URLSearchParams({maxResults:String(batchSize),q:query});
     if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
     if(token)params.set("pageToken",token);
@@ -312,6 +312,16 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       const msg=record.value;
       return [{id:ids[i],subject:header(msg,"Subject"),sender:header(msg,"From"),date:header(msg,"Date"),body:plainText(msg.payload)||htmlToText(htmlBody(msg.payload))||msg.snippet||""}];
     });
+    if(browser){
+      const summaries=messages.map((record,i)=>{
+        const id=ids[i];
+        if(record.status!=="fulfilled")return {id,error:"Could not load this message. Open the source to retry."};
+        const msg=record.value,full=plainText(msg.payload)||htmlToText(htmlBody(msg.payload)),body=full||msg.snippet||"";
+        return {id,subject:header(msg,"Subject")||"(No subject)",sender:header(msg,"From"),date:header(msg,"Date"),body:body.slice(0,2000),excerpt:!full||body.length>2000};
+      });
+      const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
+      respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query});return;
+    }
     stage="model_summary";
     const modelResults=ai&&inputs.length?await emailModel.summarize("User request: "+request+"\nSearch focus: "+focus,inputs):undefined;
     const summaries=messages.map((record,i)=>{
@@ -369,7 +379,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     if(path==="/gmail/chat-status"&&req.method==="GET"){
       const session=sessions.get(cookie(req,"__Host-cea_session"));
       res.writeHead(200,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});
-      res.end(JSON.stringify({connected:Boolean(session),configured:emailModel.enabled,gmailEnabled:enabled,provider:modelName,maxEmails:modelName==="Qwen · Ollama"?200:500}));return true;
+      res.end(JSON.stringify({connected:Boolean(session),configured:browserMode||emailModel.enabled,gmailEnabled:enabled,provider:modelName,maxEmails:browserMode||modelName==="Qwen · Ollama"?200:500}));return true;
     }
     if (!enabled) { page(res, 503, "<section><h2>Gmail configuration incomplete</h2><p>The server needs a valid Google OAuth client and HTTPS callback URL.</p></section>"); return true; }
     if (req.method === "POST" && req.headers.origin !== origin) {
@@ -456,10 +466,15 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       if(path==="/gmail/chat-start"&&req.method==="POST"){
         const data=await form(req,6144),request=(data.get("q")??"").trim();
         const reply=(status:number,body:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(body));};
-        if(!emailModel.enabled||data.get("aiConsent")!=="yes"){reply(403,{error:"An AI model must be configured and consent is required."});return true;}
+        const browser=data.get("mode")==="browser";
+        if((browser?!browserMode:browserMode||!emailModel.enabled)||data.get("aiConsent")!=="yes"){reply(403,{error:"An AI model must be configured and consent is required."});return true;}
         if(!request||request.length>200){reply(400,{error:"Enter a request of 1–200 characters."});return true;}
         if(aiSessions.has(session)){reply(429,{error:"The previous request is still processing. Try again shortly."});return true;}
-        session.aiRun={request,query:"",focus:"",pages:0,zone:(data.get("zone")??"UTC").slice(0,80)};reply(200,{ok:true});return true;
+        const zone=(data.get("zone")??"UTC").slice(0,80);
+        const proposed=(data.get("query")??"").trim();
+        if(browser&&(proposed.length>300||/[\x00-\x1f]/.test(proposed)||(/(?:in:(?:spam|trash|anywhere)|is:(?:spam|trash))/i.test(proposed)&&!/(?:spam|trash|in:anywhere)/i.test(request)))){reply(400,{error:"The proposed Gmail filter is invalid. Try a different request."});return true;}
+        const plan=browser?simpleMailPlan(request,zone):null;
+        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?request:"",pages:0,zone,browser};reply(200,{ok:true});return true;
       }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
@@ -515,7 +530,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const pageToken=fields.get("pageToken")??"";
         if (!query || query.length > 200 || !validPageToken(pageToken)) { page(res, 400, "<p>Enter a search of 1–200 characters. <a href='/gmail'>Back</a>.</p>"); return true; }
         if(fields.get("action")==="ai-summary"){
-          if(!emailModel.enabled||fields.get("aiConsent")!=="yes"){page(res,403,nav(session)+aiWelcome(session));return true;}
+          if(browserMode||!emailModel.enabled||fields.get("aiConsent")!=="yes"){page(res,403,nav(session)+aiWelcome(session));return true;}
           session.aiRun={request:query,query:"",focus:"",pages:0};summaryAgentPage(res,session,query,true);
         }else if(fields.get("action")==="summary")summaryAgentPage(res,session,query);
         else await listing(res, session, normalizeMailQuery(query), "Matching emails", pageToken, query);
