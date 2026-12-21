@@ -50,3 +50,26 @@ Generate a Railway public domain after the service is healthy. Keep the MCP endp
 5. Authorized job-source integration and job-alert parsing.
 6. Approval-gated Gmail send action.
 7. Privacy policy, terms, consent screens, monitoring, and abuse controls.
+
+
+## Gmail read-only browser test
+
+Open /gmail on the service's HTTPS domain and choose Connect Gmail. Configure
+GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI in Railway only.
+The redirect URI must end in /auth/google/callback and match Google's web-client
+configuration exactly. Enable Gmail API, add Gmail readonly to the consent
+configuration, and use an authorized Google OAuth test account.
+
+The test uses state, PKCE, a one-time authorization attempt, Secure HttpOnly
+SameSite cookies, and separate short-lived server-side sessions. Tokens are
+kept in memory, no refresh token is requested, and email content is fetched
+on demand. A restart ends every session. Signing out deletes the local
+session; removing the OAuth grant in Google account settings revokes app access.
+Only a single service replica is supported during this test.
+
+Gmail pages can list the inbox, search email, list likely LinkedIn job alerts,
+and display plain email text or a snippet. They do not perform semantic AI
+summarization or send, delete, or edit any email. The shared private MCP
+bearer token **cannot** access Gmail sessions. A production MCP OAuth flow,
+durable encrypted storage if needed, Google verification, privacy notices,
+and an independently reviewed send-approval flow remain necessary.

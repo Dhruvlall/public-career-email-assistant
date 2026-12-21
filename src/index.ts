@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
+import { createGmailHandler } from "./gmail.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const bearerToken = process.env.MCP_BEARER_TOKEN;
@@ -122,6 +123,12 @@ Best regards,
   return server;
 }
 
+const gmailHandler = createGmailHandler({
+  clientId: process.env.GOOGLE_CLIENT_ID ?? "",
+  clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+  redirectUri: process.env.GOOGLE_REDIRECT_URI ?? ""
+});
+
 const httpServer = createServer(async (req, res) => {
   const requestUrl = new URL(req.url ?? "/", "http://localhost");
   const pathname = requestUrl.pathname.replace(/\/+$/, "") || "/";
@@ -133,6 +140,8 @@ const httpServer = createServer(async (req, res) => {
     res.end(JSON.stringify({ status: "ok", service: "career-email-assistant", path: pathname }));
     return;
   }
+
+  if (await gmailHandler.handle(req, res, requestUrl)) return;
 
   if (pathname !== "/mcp") {
     res.writeHead(404, { "content-type": "application/json" });
