@@ -44,21 +44,21 @@ const uploadStatus=element("upload-status");
 const uploadButton=element<HTMLButtonElement>("load-resume");
 const fileInput=element<HTMLInputElement>("resume-file");
 element("match-form").addEventListener("reset",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;});
-fileInput.addEventListener("change",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;});
+fileInput.addEventListener("change",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;if(fileInput.files?.length){element<HTMLTextAreaElement>("resume").value="";clear("match-result");uploadButton.click();}});
 uploadButton.addEventListener("click",async()=>{
   const file=fileInput.files?.[0];
-  if(!file||!file.size||file.size>4*1024*1024){uploadStatus.textContent="Choose a PDF or TXT file up to 4 MB.";return;}
+  if(!file||!file.size||file.size>4*1024*1024){uploadStatus.textContent="Choose a PDF, DOCX or TXT file up to 4 MB.";return;}
   const current=++uploadRevision;uploadButton.disabled=true;uploadStatus.textContent="Extracting text…";
   try{
     let text:string,limited=false;
     if(file.name.toLowerCase().endsWith(".txt")){text=await file.text();limited=text.length>50000;text=text.slice(0,50000);}
-    else if(file.name.toLowerCase().endsWith(".pdf")){
-      const response=await fetch("/api/resume-text",{method:"POST",headers:{"Content-Type":"application/pdf"},body:file,credentials:"omit",signal:AbortSignal.timeout(30000)});
+    else if(/\.(pdf|docx)$/i.test(file.name)){
+      const response=await fetch("/api/resume-text",{method:"POST",headers:{"Content-Type":file.name.toLowerCase().endsWith(".docx")?"application/vnd.openxmlformats-officedocument.wordprocessingml.document":"application/pdf"},body:file,credentials:"omit",signal:AbortSignal.timeout(30000)});
       const data=await response.json();
-      if(!response.ok||typeof data.text!=="string")throw new Error(typeof data.error==="string"?data.error:"PDF extraction failed");
+      if(!response.ok||typeof data.text!=="string")throw new Error(typeof data.error==="string"?data.error:"Document extraction failed");
       text=data.text;limited=Boolean(data.limited);
-    }else throw new Error("Supported formats are PDF and TXT. Export other documents to PDF or paste their text.");
-    if(text.trim().length<30)throw new Error("No readable résumé text. Try a text-based PDF or paste the text.");
+    }else throw new Error("Supported formats are PDF, DOCX and TXT. Export other documents to PDF or paste their text.");
+    if(text.trim().length<30)throw new Error("No readable résumé text. Try a text-based document or paste the text.");
     if(current!==uploadRevision)return;
     element<HTMLTextAreaElement>("resume").value=text.trim();clear("match-result");
     uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Text extracted. Review it below.";
