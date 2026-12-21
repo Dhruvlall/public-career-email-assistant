@@ -1,0 +1,77 @@
+export {};
+const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
+const thread=el("chat-thread"),connection=el("chat-connection"),connect=el<HTMLFormElement>("chat-connect"),send=el<HTMLButtonElement>("chat-send"),input=el<HTMLTextAreaElement>("chat-input"),consent=el<HTMLInputElement>("chat-consent"),stop=el<HTMLButtonElement>("chat-stop"),clear=el<HTMLButtonElement>("chat-clear");
+let ready=false,busy=false,stopping=false;
+const initial=thread.innerHTML;
+function add(parent:HTMLElement,tag:string,text:string){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;}
+function bubble(user:boolean,text:string){
+ const row=document.createElement("div");row.className="chat-row "+(user?"user":"assistant");
+ if(!user){const icon=add(row,"span","✦");icon.className="chat-icon";icon.setAttribute("aria-hidden","true");}
+ const content=add(row,"div",text);content.className="chat-bubble";thread.append(row);thread.scrollTop=thread.scrollHeight;return content;
+}
+function controls(){send.disabled=!ready||busy;clear.disabled=busy;stop.hidden=!busy;stop.disabled=stopping;stop.textContent=stopping?"Stopping…":"Stop after this batch";input.disabled=busy;}
+async function status(){
+ try{
+   const response=await fetch("/gmail/chat-status",{credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)throw new Error("Could not check Gmail connection.");
+   const info=await response.json();
+   ready=Boolean(info.connected&&info.configured&&info.gmailEnabled);connect.hidden=Boolean(info.connected)||!info.gmailEnabled;
+   connection.textContent=!info.gmailEnabled?"Gmail connection is unavailable":!info.configured?"OpenAI model not configured":info.connected?"Gmail connected · OpenAI":"Connect Gmail to start chatting";
+ }catch{ready=false;connection.textContent="Could not check the connection. Refresh to retry.";}
+ controls();
+}
+function list(parent:HTMLElement,title:string,values:unknown){
+ if(!Array.isArray(values)||!values.length)return;
+ add(parent,"h3",title);const ul=document.createElement("ul");parent.append(ul);
+ for(const item of values)if(typeof item==="string")add(ul,"li",item);
+}
+function render(parent:HTMLElement,item:Record<string,unknown>){
+ if(typeof item.id!=="string"||!/^[A-Za-z0-9_-]{1,128}$/.test(item.id))return;
+ const detail=document.createElement("details");parent.append(detail);detail.open=parent.querySelectorAll("details").length<=3;
+ add(detail,"summary",typeof item.subject==="string"?item.subject:"Email");
+ add(detail,"p",String(item.sender??"")+" · "+String(item.date??""));
+ if(item.error)add(detail,"p",String(item.error));
+ else{
+   if(item.excerpt)add(detail,"p","Only a preview was available.");
+   list(detail,"Key points",item.bullets);list(detail,"Action items",item.actionLines);list(detail,"Dates",item.dateLines);
+ }
+ const link=document.createElement("a");link.href="/gmail/message/"+encodeURIComponent(item.id);link.target="_blank";link.rel="noopener noreferrer";link.textContent="Read source email";detail.append(link);
+}
+async function post(path:string,body:Record<string,string>,timeout:number){
+ const res=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(body),signal:AbortSignal.timeout(timeout)});
+ if(res.status===401){ready=false;connect.hidden=false;connection.textContent="Gmail disconnected";throw Error("Gmail session expired. Connect Gmail again.");}
+ if(res.status===429)throw Error("Processing limit or temporary rate limit reached. Try again later.");
+ let data;try{data=await res.json();}catch{throw Error("The server did not return a valid response.");}
+ if(!res.ok)throw Error(typeof data.error==="string"?data.error:"The agent could not complete this request.");
+ return data;
+}
+const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+el<HTMLFormElement>("summary-form").addEventListener("submit",async event=>{
+ event.preventDefault();const request=input.value.trim();if(!ready||busy||!request||!consent.checked)return;
+ busy=true;stopping=false;controls();input.value="";consent.checked=false;el("chat-suggestions")?.remove();
+ bubble(true,request);const answer=bubble(false,"");const progress=add(answer,"p","Searching your mailbox…");
+ let count=0,failed=0,token="";const seen=new Set<string>(),tokens=new Set<string>();
+ try{
+   await post("/gmail/chat-start",{q:request,aiConsent:"yes"},12000);
+   // The start route counts toward the existing per-session request limit.
+   await wait(6100);
+   while(!stopping){
+     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:"ai"},75000);
+     if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
+     for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
+     if(!data.nextPageToken){progress.textContent=count?("Processed "+count+" emails"+(failed?" · "+failed+" unavailable":"")+"."):"No matching emails found.";break;}
+     if(tokens.has(data.nextPageToken))throw Error("Gmail returned a repeated page. Start a new request.");
+     tokens.add(data.nextPageToken);token=data.nextPageToken;progress.textContent="Processed "+count+" emails. Reading more…";
+     if(count>=500){progress.textContent="Reached the 500-email beta limit. Narrow your request for more results.";break;}
+     await wait(6100);
+   }
+   if(stopping)progress.textContent="Stopped after "+count+" emails. Results are shown below.";
+ }catch(error){progress.textContent=(count?"Processed "+count+" emails before stopping. ":"")+(error instanceof Error?error.message:"Request failed.");}
+ finally{busy=false;controls();input.focus();}
+});
+stop.addEventListener("click",()=>{stopping=true;stop.disabled=true;stop.textContent="Stopping…";});
+clear.addEventListener("click",()=>{if(!busy){thread.innerHTML=initial;input.value="";consent.checked=false;input.focus();}});
+thread.addEventListener("click",event=>{const target=event.target;if(target instanceof HTMLButtonElement&&target.dataset.prompt){input.value=target.dataset.prompt;input.focus();}});
+input.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();if(!send.disabled)el<HTMLFormElement>("summary-form").requestSubmit();}});
+el("tab-summary").addEventListener("click",()=>void status());
+void status();
