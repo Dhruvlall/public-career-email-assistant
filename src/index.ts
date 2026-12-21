@@ -124,7 +124,7 @@ Best regards,
 
 const httpServer = createServer(async (req, res) => {
   const requestUrl = new URL(req.url ?? "/", "http://localhost");
-  const pathname = requestUrl.pathname.replace(/\\/+$/, "") || "/";
+  const pathname = requestUrl.pathname.replace(/\/+$/, "") || "/";
 
   // Public diagnostic endpoint. Also serve it at / and /health/ to make
   // browser-based deployment checks unambiguous.
