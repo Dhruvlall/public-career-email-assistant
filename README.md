@@ -152,3 +152,9 @@ confirm, check Sent in Gmail before attempting again. No attachment, bulk send,
 automated scheduler, MCP send tool, or account-wide automatic replies are
 implemented. No OAuth tokens or email content are saved in PostgreSQL. A
 service restart clears the short-lived Gmail sessions and beta counters.
+
+## Resume documents and direct email summaries
+
+Guest uploads automatically extract text from PDF, DOCX or TXT (4 MB limit). TXT remains in the browser; PDFs and DOCX are processed temporarily on the server. DOCX extracts the main document, not images or embedded objects. Review the extracted text before matching. Gmail resume matching also accepts these formats. Python 3 is required alongside Poppler for DOCX extraction.
+
+The Gmail beta now offers Ask for summaries: enter a sender, topic, unread-email request, date phrase or Gmail search query and receive extractive summaries of up to ten matching messages, with links to their sources. Date phrases use rolling time windows. This is a limited natural-language parser, not a generative model. Google test-account restrictions remain unchanged.
