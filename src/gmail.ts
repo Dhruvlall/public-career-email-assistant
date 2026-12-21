@@ -22,7 +22,7 @@ const secret = () => randomBytes(32).toString("base64url");
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
 type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean; summaryReturn?:boolean };
 type ApprovedDraft = MailDraft & { id:string; expires:number };
-type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string;browser?:boolean}; };
+type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string;browser?:boolean;fast?:boolean}; };
 type GoogleHeader = { name?: string; value?: string };
 type GooglePart = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GooglePart[]; headers?: GoogleHeader[] };
 type GoogleMessage = { id?: string; snippet?: string; payload?: GooglePart };
@@ -182,10 +182,10 @@ export function summaryMailQuery(input:string):string {
 export function simpleMailPlan(input:string,zone="UTC",now=new Date()):{query:string;focus:string}|null{
   let text=input.toLowerCase().trim().replace(/[’']/g,"").replace(/[?.!]$/,"").replace(/\b(?:summerize|summarise|summarize)\b/g,"summarize").replace(/\s+/g," ");
   text=text.replace(/^(?:please )?/,"");
-  const match=text.match(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|show me) (?:all |every |the |my )*(?:(todays|yesterdays) )?(?:(unread) )?(?:e-?mails?|mails?|messages?)(?: (?:i received )?(today|yesterday))?$/);
+  const match=text.match(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|what(?:s| is) in|show me) (?:all |every |the |my )*(?:(todays|yesterdays) )?(?:(unread) )?(e-?mails?|mails?|messages?|inbox)(?: (?:i received )?(today|yesterday))?$/);
   if(!match)return null;
-  const when=match[1]||match[3]||"";
-  let query=match[2]?"is:unread":"";
+  const when=match[1]||match[4]||"";
+  let query=[match[2]?"is:unread":"",match[3]==="inbox"?"in:inbox":""].filter(Boolean).join(" ");
   if(when){
     let format:Intl.DateTimeFormat;
     try{format=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});}catch{format=new Intl.DateTimeFormat("en-CA",{timeZone:"UTC",year:"numeric",month:"2-digit",day:"2-digit"});}
@@ -290,7 +290,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       if((browser?!browserMode:browserMode||!emailModel.enabled)||!session.aiRun||Boolean(session.aiRun.browser)!==browser||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to AI processing first."});return;}
       if(aiActive>=2||aiSessions.has(session)){respond(429,{error:"AI agent is busy; resume shortly."});return;}
       const day=Math.floor(Date.now()/86400000);if(day!==aiDay){aiDay=day;aiCalls=0;}
-      if(aiCalls>=100||session.aiRun.pages>=100){respond(429,{error:"AI beta processing limit reached."});return;}
+      if(aiCalls>=100||session.aiRun.pages>=(browser?(session.aiRun.fast?20:50):100)){respond(429,{error:"AI beta processing limit reached."});return;}
       aiActive++;aiSessions.add(session);aiCalls++;session.aiRun.pages++;
     }
     try{
@@ -300,7 +300,8 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       query=run.query;focus=run.focus;
     }
     stage="gmail_search";
-    const batchSize=ai?(browser||modelName==="Qwen · Ollama"?2:5):10;
+    const fast=browser&&session.aiRun?.fast===true;
+    const batchSize=ai?(fast?10:browser?4:modelName==="Qwen · Ollama"?2:5):10;
     const params=new URLSearchParams({maxResults:String(batchSize),q:query});
     if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
     if(token)params.set("pageToken",token);
@@ -317,10 +318,16 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const id=ids[i];
         if(record.status!=="fulfilled")return {id,error:"Could not load this message. Open the source to retry."};
         const msg=record.value,full=plainText(msg.payload)||htmlToText(htmlBody(msg.payload)),body=full||msg.snippet||"";
-        return {id,subject:header(msg,"Subject")||"(No subject)",sender:header(msg,"From"),date:header(msg,"Date"),body:body.slice(0,2000),excerpt:!full||body.length>2000};
+        const subject=header(msg,"Subject")||"(No subject)";
+        // Extractive evidence is immediate. Avoid repeating explicit credential/verification-code lines.
+        const safeBody=body.split(/\n/).filter(line=>!/(?:one.time (?:password|code)|verification code|security code|password\s*[:=]|\bOTP\b)/i.test(line)).join("\n");
+        const summary=summarizeEmail(safeBody,subject,fast?3:2);
+        const metadata={id,subject,sender:header(msg,"From"),date:header(msg,"Date"),excerpt:!full};
+        if(fast)return {...metadata,...summary};
+        return {...metadata,...summary,body:safeBody.slice(0,1300),excerpt:!full||safeBody.length>1300};
       });
       const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
-      respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query});return;
+      respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query,fast});return;
     }
     stage="model_summary";
     const modelResults=ai&&inputs.length?await emailModel.summarize("User request: "+request+"\nSearch focus: "+focus,inputs):undefined;
@@ -474,7 +481,10 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const proposed=(data.get("query")??"").trim();
         if(browser&&(proposed.length>300||/[\x00-\x1f]/.test(proposed)||(/(?:in:(?:spam|trash|anywhere)|is:(?:spam|trash))/i.test(proposed)&&!/(?:spam|trash|in:anywhere)/i.test(request)))){reply(400,{error:"The proposed Gmail filter is invalid. Try a different request."});return true;}
         const plan=browser?simpleMailPlan(request,zone):null;
-        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?request:"",pages:0,zone,browser};reply(200,{ok:true});return true;
+        const auto=browser&&data.get("auto")==="yes"&&!data.has("query");
+        if(auto&&!plan){session.aiRun=undefined;reply(200,{ok:true,needsModel:true});return true;}
+        const fast=Boolean(auto&&plan);
+        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?request:"",pages:0,zone,browser,fast};reply(200,{ok:true,fast});return true;
       }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
