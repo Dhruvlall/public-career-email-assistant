@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { createGmailHandler } from "../src/gmail.ts";
+import { createGmailHandler } from "../dist/gmail.js";
 
 const origin = "https://example.test";
 const scope = "https://www.googleapis.com/auth/gmail.readonly";
@@ -75,6 +75,18 @@ test("OAuth state, PKCE, isolated inboxes, read-only routes and logout", async (
     assert.doesNotMatch(bobPage,/alice@example.test/);
     const detail = await (await request("/gmail/message/alice",{headers:{cookie:alice}})).text();
     assert.match(detail,/alice private email/);
+    assert.match(detail,/Email summary/);
+    assert.equal((await request("/gmail/match")).status,401);
+    assert.equal((await request("/gmail/match",{headers:{cookie:alice}})).status,200);
+    const resumeForm=new FormData();
+    resumeForm.set("resume","Senior analyst with 25+ years of IT experience. Python and SQL.");
+    assert.equal((await request("/gmail/match",{method:"POST",headers:{cookie:alice,origin:"https://wrong.test"},body:resumeForm})).status,403);
+    const matchResult=await request("/gmail/match",{method:"POST",headers:{cookie:alice,origin},body:resumeForm});
+    assert.equal(matchResult.status,200);
+    const matchPage=await matchResult.text();
+    assert.match(matchPage,/Résumé match results/);
+    assert.match(matchPage,/25\+ years/);
+    assert.doesNotMatch(matchPage,/bob private email/);
     const cross = await request("/gmail/message/alice",{headers:{cookie:bob}});
     assert.equal(cross.status,502);
     assert.doesNotMatch(await cross.text(),/alice private email/);

@@ -1,26 +1,15 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { createGmailHandler } from "./gmail.js";
+import { matchJob, summarizeEmail } from "./career.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const bearerToken = process.env.MCP_BEARER_TOKEN;
 
 if (!bearerToken || bearerToken.length < 32) {
   throw new Error("MCP_BEARER_TOKEN must be set to a random value of at least 32 characters.");
-}
-
-function scoreResumeAgainstJob(resume: string, job: string) {
-  const words = (value: string) =>
-    new Set(value.toLowerCase().match(/[a-z][a-z0-9+#.-]{1,}/g) ?? []);
-  const resumeWords = words(resume);
-  const jobWords = [...words(job)];
-  const matched = jobWords.filter((word) => resumeWords.has(word));
-  const missing = jobWords.filter((word) => !resumeWords.has(word));
-  const score = jobWords.length ? Math.round((matched.length / jobWords.length) * 100) : 0;
-  return { score, matched: matched.slice(0, 40), missing: missing.slice(0, 40) };
 }
 
 function createMcpServer() {
@@ -40,7 +29,7 @@ function createMcpServer() {
 
   server.tool(
     "match_resume_to_jobs",
-    "Compare a resume with job descriptions supplied by the user. This tool does not scrape job boards.",
+    "Compare the actual resume with user-supplied job descriptions using named skills, title words and explicitly stated experience. Treat missing evidence as unknown; this tool does not scrape job boards.",
     {
       resume_text: z.string().min(30).max(50000),
       jobs: z.array(z.object({
@@ -52,11 +41,12 @@ function createMcpServer() {
       })).min(1).max(20)
     },
     async ({ resume_text, jobs }) => {
-      const results = jobs.map((job) => ({
-        ...job,
-        ...scoreResumeAgainstJob(resume_text, job.description),
-        note: "Keyword overlap is a screening aid, not a hiring prediction. Review requirements and experience manually."
-      })).sort((a, b) => b.score - a.score);
+      const results = jobs.map((job, i) => {
+        const evidence = matchJob(resume_text,{sourceId:String(i),title:job.title,context:job.description,url:job.url??null,sourceDate:"",sourceKind:"job"});
+        const { matches, missing, titleMatches, skillOverlap, classification, score, candidateExperience, requiredExperience, experienceComparison, salary }=evidence;
+        return { ...job, matches, missing, titleMatches, skillOverlap, classification, score, candidateExperience, requiredExperience, experienceComparison, salary,
+          note:"Evidence-based comparison of the supplied text, not a verified job listing or hiring prediction. Manually review role relevance and requirements." };
+      }).sort((a,b)=>b.score-a.score);
       return { content: [{ type: "text", text: JSON.stringify(results, null, 2) }] };
     }
   );
@@ -65,18 +55,18 @@ function createMcpServer() {
     "summarize_email_text",
     "Summarize email text provided by the authenticated user. Do not submit passwords, one-time codes, or highly sensitive information.",
     {
-      email_text: z.string().min(10).max(30000)
+      email_text: z.string().min(10).max(30000),
+      subject: z.string().max(500).optional()
     },
-    async ({ email_text }) => {
-      const cleaned = email_text.replace(/\s+/g, " ").trim();
-      const excerpt = cleaned.slice(0, 1800);
+    async ({ email_text, subject }) => {
+      const result = summarizeEmail(email_text,subject??"");
       return {
         content: [{
           type: "text",
           text: JSON.stringify({
-            summary: excerpt,
-            character_count: cleaned.length,
-            note: "This starter returns a cleaned excerpt. Connect an approved language model for semantic summaries."
+            ...result,
+            character_count: email_text.length,
+            note: "Local extractive summary with original evidence sentences; this tool has no mailbox access and is not a generative model."
           }, null, 2)
         }]
       };

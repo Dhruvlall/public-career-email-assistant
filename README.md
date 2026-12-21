@@ -68,8 +68,34 @@ session; removing the OAuth grant in Google account settings revokes app access.
 Only a single service replica is supported during this test.
 
 Gmail pages can list the inbox, search email, list likely LinkedIn job alerts,
-and display plain email text or a snippet. They do not perform semantic AI
-summarization or send, delete, or edit any email. The shared private MCP
+display safe plain email text or a snippet, and produce local extractive summaries.
+They do not send, delete, or edit any email. The shared private MCP
 bearer token **cannot** access Gmail sessions. A production MCP OAuth flow,
 durable encrypted storage if needed, Google verification, privacy notices,
 and an independently reviewed send-approval flow remain necessary.
+
+
+## Local NLP and résumé matching beta
+
+The signed-in /gmail/message/:id page extracts key sentences, possible actions,
+and dates/times from readable email text. It is extractive, not generative AI.
+HTML-only messages are converted to escaped text and no email HTML is rendered.
+
+The /gmail/match page accepts pasted résumé text or a text PDF (4 MB maximum,
+first 30 pages, 50,000 characters maximum). Poppler extracts PDF text locally
+without saving the original document. A scanned/image PDF may need OCR before
+upload. The extracted text can be reviewed in the results. The matcher obtains
+up to ten recent LinkedIn job-alert emails through the user's Gmail consent.
+It extracts canonical LinkedIn job links, ranks actual named skill and title
+overlap, and compares explicitly stated experience when available. It does not
+invent salary, location, employer or experience requirements. Alert-only
+entries and sparse evidence are marked insufficient information. It doesn't
+verify whether roles are still open, and named-skill detection is not exhaustive.
+
+No external AI API receives email or résumé text; this phase uses local NLP only.
+The private MCP tools accept user-supplied text and do not access Gmail sessions.
+A per-user OAuth-protected ChatGPT integration remains a separate milestone.
+The test deployment uses temporary sessions and does not offer email sending.
+
+`npm test` builds the server and runs tests (Poppler/pdftotext must be installed).
+The Docker build installs Poppler and runs the tests before packaging the app.
