@@ -171,3 +171,7 @@ The dedicated /gmail/agent screen offers AI-driven Gmail query planning and dist
 ## Self-hosted Qwen with Ollama (optional)
 
 The administrator can select the private Ollama model adapter with `EMAIL_MODEL_PROVIDER=ollama`, `AI_GMAIL_ENABLED=true`, `OLLAMA_BASE_URL=http://ollama.railway.internal:11434`, and `OLLAMA_MODEL=qwen3:4b`. The model must already be installed and reachable on the private network. For local development only, `http://127.0.0.1:11434` is also supported. No OpenAI API key is used in Ollama mode. Keep Ollama private and disable cloud features. Do not expose its unauthenticated API to the public Internet. Provision enough memory and CPU for the selected model, and review hosting costs before deploying. Test with synthetic email content first.
+
+## Free on-device Qwen for the public website
+
+Set `EMAIL_MODEL_PROVIDER=browser` on the application service to use Qwen 2.5 1.5B via WebLLM. No separate Ollama service or paid model API is required. Initial model load downloads public model weights to the user's device and needs compatible WebGPU graphics acceleration and sufficient memory. The Gmail endpoints require an authorized Gmail session and per-request consent; bounded message bodies go to that browser and are summarized in a dedicated worker. Model distribution downloads do not contain mailbox text. This is a read-only beta; the separate compose flow still requires explicit sending approval. Existing website hosting remains subject to Railway's free usage limits.
