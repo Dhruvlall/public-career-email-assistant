@@ -112,3 +112,23 @@ separate Gmail beta remains restricted to authorized Google OAuth accounts.
 The /health diagnostic and authenticated /mcp endpoint are unchanged. The
 public workspace is not a substitute for OAuth verification, durable per-user
 accounts, or the production multi-user MCP authorization flow.
+
+## Individual account preview
+
+Set `DATABASE_URL` on the API service using a private PostgreSQL connection
+reference. With the existing HTTPS Google OAuth web client, `/account` offers
+Google OpenID Connect sign-in with only `openid email`. It reuses the registered
+`/auth/google/callback` URI but uses a distinct single-use state namespace,
+PKCE, and a validated ID token with nonce. The Google subject, verified email,
+optional role/location settings, and expiring hashes of random session tokens
+are stored in PostgreSQL. No passwords, Google tokens, résumés or inbox content
+are stored by the account service.
+
+User settings are scoped to the current authenticated session. Sign-out
+invalidates it; account deletion removes all associated workspace sessions and
+preferences. Signing in or out of the workspace clears the separate Gmail beta
+session in the browser. Deleting an app account does not revoke Google grants.
+The guest workspace remains usable even if the database is unavailable.
+Check readiness at `/health/account`; no account details are exposed there.
+Google OAuth app verification and live multi-user Gmail integration are still
+separate production milestones.

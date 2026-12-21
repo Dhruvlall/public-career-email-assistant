@@ -307,5 +307,5 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     }
     return true;
   }
-  return { handle, close: () => { clearInterval(cleanup); pending.clear(); sessions.clear(); } };
+  return { handle, clearSession, close: () => { clearInterval(cleanup); pending.clear(); sessions.clear(); } };
 }
