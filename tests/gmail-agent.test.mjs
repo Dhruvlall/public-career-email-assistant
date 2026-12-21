@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
-import { createGmailHandler,summaryMailQuery } from "../dist/gmail.js";
+import { createGmailHandler,summaryMailQuery,simpleMailPlan } from "../dist/gmail.js";
 test("every email request searches the entire ordinary mailbox",()=>{
  assert.equal(summaryMailQuery("Summarize every email"),"in:anywhere");
  assert.equal(summaryMailQuery("Summarize every mail"),"in:anywhere");
@@ -43,4 +43,11 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
    assert.ok(calls.some(u=>u.searchParams.get("pageToken")==="next"));
    assert.ok(!calls.some(u=>u.pathname.endsWith("/send")));
  } finally{handler.close();await new Promise(resolve=>server.close(resolve));}
+});
+
+test("simple mailbox requests use a calendar-day filter without model planning",()=>{
+ const now=new Date("2026-12-21T19:00:00Z");
+ assert.equal(simpleMailPlan("Summerize me all the mail today","Asia/Kolkata",now).query,"after:"+Date.parse("2026-12-21T18:30:00Z")/1000);
+ assert.equal(simpleMailPlan("Summarize every unread email").query,"is:unread");
+ assert.equal(simpleMailPlan("Summarize emails from my recruiter today"),null);
 });
