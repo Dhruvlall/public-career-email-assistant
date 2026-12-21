@@ -123,13 +123,18 @@ Best regards,
 }
 
 const httpServer = createServer(async (req, res) => {
-  if (req.url === "/health" && req.method === "GET") {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({ status: "ok" }));
+  const requestUrl = new URL(req.url ?? "/", "http://localhost");
+  const pathname = requestUrl.pathname.replace(/\\/+$/, "") || "/";
+
+  // Public diagnostic endpoint. Also serve it at / and /health/ to make
+  // browser-based deployment checks unambiguous.
+  if ((pathname === "/health" || pathname === "/") && req.method === "GET") {
+    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify({ status: "ok", service: "career-email-assistant", path: pathname }));
     return;
   }
 
-  if (req.url !== "/mcp") {
+  if (pathname !== "/mcp") {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "Not found" }));
     return;
