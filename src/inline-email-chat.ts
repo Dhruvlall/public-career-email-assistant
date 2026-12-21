@@ -17,10 +17,10 @@ async function status(){
    const info=await response.json();
    ready=Boolean(info.connected&&info.configured&&info.gmailEnabled);connect.hidden=Boolean(info.connected)||!info.gmailEnabled;
    browserMode=info.provider==="Qwen · on-device";
-   const provider=browserMode?"Qwen · on-device":info.provider==="Qwen · Ollama"?info.provider:"OpenAI";
+   const provider=browserMode?"Quick summaries / Qwen on-device":info.provider==="Qwen · Ollama"?info.provider:"OpenAI";
    connection.textContent=!info.gmailEnabled?"Gmail connection is unavailable":!info.configured?provider+" model not configured":info.connected?"Gmail connected · "+provider:"Connect Gmail to start chatting";
    el("chat-consent-provider").textContent=provider;
-   if(browserMode&&!("gpu" in navigator)){ready=false;connection.textContent="Qwen needs WebGPU. Use a compatible Chrome or Edge browser, or the inbox summary.";el("chat-local-fallback").hidden=false;}else{el("chat-local-fallback").hidden=false;}
+   if(browserMode&&info.connected&&!("gpu" in navigator)){connection.textContent="Gmail connected · Quick summaries available. Advanced Qwen needs WebGPU.";}el("chat-local-fallback").hidden=false;
    maxEmails=info.maxEmails===200?200:500;el("chat-limit").textContent=String(maxEmails);
  }catch{ready=false;connection.textContent="Could not check the connection. Refresh to retry.";}
  controls();
@@ -37,7 +37,7 @@ function render(parent:HTMLElement,item:Record<string,unknown>){
  add(detail,"p",String(item.sender??"")+" · "+String(item.date??""));
  if(item.error)add(detail,"p",String(item.error));
  else{
-   if(item.excerpt)add(detail,"p","Only a preview was available.");
+   if(item.excerpt)add(detail,"p","Only a preview was used. Open the source for the full message.");
    list(detail,"Key points",item.bullets);list(detail,"Action items",item.actionLines);list(detail,"Dates",item.dateLines);
  }
  const link=document.createElement("a");link.href="/gmail/message/"+encodeURIComponent(item.id);link.target="_blank";link.rel="noopener noreferrer";link.textContent="Read source email";detail.append(link);
@@ -52,6 +52,17 @@ async function post(path:string,body:Record<string,string>,timeout:number){
  return data;
 }
 const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+const recentRequests:number[]=[];
+async function pacedPost(path:string,body:Record<string,string>,timeout:number,progress:HTMLElement){
+ // Keep below the server's 12-request/minute session limit, but avoid a fixed pause on every page.
+ for(;;){
+   const now=Date.now();while(recentRequests.length&&now-recentRequests[0]>=61000)recentRequests.shift();
+   if(stopping)throw Error("Request stopped.");
+   if(recentRequests.length<10){recentRequests.push(now);return post(path,body,timeout);}
+   progress.textContent="Waiting briefly for the mailbox request limit…";
+   await wait(Math.min(500,Math.max(100,61000-(now-recentRequests[0]))));
+ }
+}
 async function runChat(request:string){
  if(!ready||busy||!request)return;
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
@@ -59,22 +70,30 @@ async function runChat(request:string){
  bubble(true,request);const answer=bubble(false,"");const progress=add(answer,"p","Searching your mailbox…");
  let count=0,failed=0,token="";const seen=new Set<string>(),tokens=new Set<string>();
  try{
-   const qwen=browserMode?await import("./browser-qwen.js"):undefined;
-   let query="";
-   if(qwen){
-     progress.textContent="Preparing Qwen on your device…";
-     await qwen.loadQwen(text=>progress.textContent=text);
-     if(stopping){progress.textContent="Stopped before accessing emails.";return;}
-     progress.textContent="Understanding your request…";
-     query=await qwen.planQwen(request,zone);
-     if(stopping){progress.textContent="Stopped before accessing emails.";return;}
-   }
-   await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone,...(qwen?{mode:"browser",query}:{})},12000);
-   // The start route counts toward the existing per-session request limit.
-   await wait(6100);
+   let qwen:typeof import("./browser-qwen.js")|undefined;
+   let fast=false;
+   if(browserMode){
+     const started=await pacedPost("/gmail/chat-start",{q:request,aiConsent:"yes",zone,mode:"browser",auto:"yes"},12000,progress);
+     fast=started.fast===true;
+     if(started.needsModel){
+       progress.textContent="Loading Qwen for this detailed question (the first load may take time)…";
+       qwen=await import("./browser-qwen.js");
+       await qwen.loadQwen(text=>progress.textContent=text);
+       if(stopping){progress.textContent="Stopped before accessing emails.";return;}
+       progress.textContent="Understanding your request…";
+       const query=await qwen.planQwen(request,zone);
+       if(stopping){progress.textContent="Stopped before accessing emails.";return;}
+       await pacedPost("/gmail/chat-start",{q:request,aiConsent:"yes",zone,mode:"browser",query},12000,progress);
+     }
+     if(fast)add(answer,"p","Quick summary · key points extracted directly from your emails (no model download).");
+   }else{await pacedPost("/gmail/chat-start",{q:request,aiConsent:"yes",zone},12000,progress);}
    while(!stopping){
-     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:qwen?"browser":"ai",zone},130000);
-     if(qwen&&Array.isArray(data.summaries)){progress.textContent="Qwen is reading this batch on your device…";Object.assign(data,await qwen.digestQwen(request,data.summaries));}
+     const data=await pacedPost("/gmail/summary-batch",{q:request,pageToken:token,mode:browserMode?"browser":"ai",zone},130000,progress);
+     if(qwen&&Array.isArray(data.summaries)){
+       progress.textContent="Qwen is answering this batch on your device…";
+       try{Object.assign(data,await qwen.digestQwen(request,data.summaries));}
+       catch(error){add(answer,"p","Qwen could not answer this batch. Showing extracted email evidence instead.");for(const item of data.summaries)if(item&&typeof item==="object")delete item.body;}
+     }
      if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
      if(typeof data.answer==="string"&&data.answer.trim()){const reply=add(answer,"p",data.answer);reply.style.whiteSpace="pre-wrap";}
      for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
@@ -82,10 +101,10 @@ async function runChat(request:string){
      if(tokens.has(data.nextPageToken))throw Error("Gmail returned a repeated page. Start a new request.");
      tokens.add(data.nextPageToken);token=data.nextPageToken;progress.textContent="Processed "+count+" emails. Reading more…";
      if(count>=maxEmails){progress.textContent="Reached the "+maxEmails+"-email beta limit. Narrow your request for more results.";break;}
-     await wait(6100);
+
    }
    if(stopping)progress.textContent="Stopped after "+count+" emails. Results are shown below.";
- }catch(error){progress.textContent=(count?"Processed "+count+" emails before stopping. ":"")+(error instanceof Error?error.message:"Request failed.");
+ }catch(error){progress.textContent=stopping?"Stopped after "+count+" emails.":(count?"Processed "+count+" emails before stopping. ":"")+(error instanceof Error?error.message:"Request failed.");
 
  }
  finally{busy=false;controls();input.focus();}
