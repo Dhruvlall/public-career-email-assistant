@@ -1,4 +1,4 @@
-import { matchJob, summarizeEmail } from "./analysis.js";
+import { matchJob } from "./analysis.js";
 
 const element = <T extends HTMLElement>(id:string) => document.getElementById(id) as T;
 const value = (id:string) => element<HTMLInputElement|HTMLTextAreaElement>(id).value.trim();
@@ -37,8 +37,9 @@ for(const [idx,name] of names.entries()) {
     if(e.key==="Home")next=0;if(e.key==="End")next=names.length-1;
     if(next!==undefined){e.preventDefault();choose(names[next],true);}
   });
-  element(name+"-form").addEventListener("reset",()=>clear(name+"-result"));
+  if(name!=="summary")element(name+"-form").addEventListener("reset",()=>clear(name+"-result"));
 }
+if(location.hash==="#summary")choose("summary");
 let uploadRevision=0;
 const uploadStatus=element("upload-status");
 const uploadButton=element<HTMLButtonElement>("load-resume");
@@ -92,14 +93,6 @@ element("match-form").addEventListener("submit",e=>{
   add(out,"h2","Job matches");
   add(out,"p","Ranked by visible skill, role-title and stated experience overlap. Not a hiring prediction.");
   for(const j of matches)renderMatch(out,j);
-});
-element("summary-form").addEventListener("submit",e=>{
-  e.preventDefault();const out=result("summary-result"), text=value("email");
-  if(text.length<10||text.length>24000){add(out,"p","Paste an email containing 10–24,000 characters.");return;}
-  const summary=summarizeEmail(text,value("subject"));
-  add(out,"h2","Email summary");
-  list(out,"Key points",summary.bullets);list(out,"Possible actions",summary.actionLines);list(out,"Dates and times",summary.dateLines);
-  add(out,"p",summary.note);
 });
 element("draft-form").addEventListener("submit",e=>{
   e.preventDefault();const out=result("draft-result");
