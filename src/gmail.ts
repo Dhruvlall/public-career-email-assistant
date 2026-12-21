@@ -22,7 +22,7 @@ const secret = () => randomBytes(32).toString("base64url");
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
 type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean; summaryReturn?:boolean };
 type ApprovedDraft = MailDraft & { id:string; expires:number };
-type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number}; };
+type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string}; };
 type GoogleHeader = { name?: string; value?: string };
 type GooglePart = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GooglePart[]; headers?: GoogleHeader[] };
 type GoogleMessage = { id?: string; snippet?: string; payload?: GooglePart };
@@ -178,6 +178,30 @@ export function summaryMailQuery(input:string):string {
   return [unread?"is:unread":"",filter,date].filter(Boolean).join(" ")||"in:anywhere";
 }
 
+/** Only bypass AI planning for explicitly supported, unambiguous mailbox requests. */
+export function simpleMailPlan(input:string,zone="UTC",now=new Date()):{query:string;focus:string}|null{
+  let text=input.toLowerCase().trim().replace(/[’']/g,"").replace(/[?.!]$/,"").replace(/\b(?:summerize|summarise|summarize)\b/g,"summarize").replace(/\s+/g," ");
+  text=text.replace(/^(?:please )?/,"");
+  const match=text.match(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|show me) (?:all |every |the |my )*(?:(todays|yesterdays) )?(?:(unread) )?(?:e-?mails?|mails?|messages?)(?: (?:i received )?(today|yesterday))?$/);
+  if(!match)return null;
+  const when=match[1]||match[3]||"";
+  let query=match[2]?"is:unread":"";
+  if(when){
+    let format:Intl.DateTimeFormat;
+    try{format=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});}catch{format=new Intl.DateTimeFormat("en-CA",{timeZone:"UTC",year:"numeric",month:"2-digit",day:"2-digit"});}
+    const day=(ms:number)=>format.format(new Date(ms));
+    const midnight=(end:number)=>{
+      const label=day(end);let lo=Math.floor(end/1000)-36*3600,hi=Math.floor(end/1000);
+      while(lo<hi){const mid=Math.floor((lo+hi)/2);if(day(mid*1000)===label)hi=mid;else lo=mid+1;}
+      return lo;
+    };
+    const today=midnight(now.getTime());
+    const start=when.startsWith("yesterday")?midnight(today*1000-1000):today;
+    query=[query,"after:"+start,when.startsWith("yesterday")?"before:"+today:""].filter(Boolean).join(" ");
+  }
+  return {query,focus:"Key points, actions, dates"};
+}
+
 export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch, emailModel=createEmailModel()) {
   let origin = "";
   try {
@@ -258,22 +282,27 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     const request=(fields.get("q")??"").trim(), token=fields.get("pageToken")??"", ai=fields.get("mode")==="ai";
     const respond=(status:number,data:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(data));};
     if(!request||request.length>200||!validPageToken(token)){respond(400,{error:"Invalid summary request"});return;}
-    let query=summaryMailQuery(request),focus="",stage="gmail_search";
+    const zone=(fields.get("zone")??"UTC").slice(0,80);
+    const simple=simpleMailPlan(request,zone);
+    const localFallback=fields.get("mode")==="local-fallback";
+    if(localFallback&&!simple){respond(400,{error:"Local fallback supports complete mailbox, unread and date-based summary requests only."});return;}
+    let query=simple?simple.query:summaryMailQuery(request),focus="",stage="gmail_search";
     if(ai){
       if(!emailModel.enabled||!session.aiRun||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to OpenAI processing first."});return;}
       if(aiActive>=2||aiSessions.has(session)){respond(429,{error:"AI agent is busy; resume shortly."});return;}
       const day=Math.floor(Date.now()/86400000);if(day!==aiDay){aiDay=day;aiCalls=0;}
-      if(aiCalls>=100||session.aiRun.pages>=50){respond(429,{error:"AI beta processing limit reached."});return;}
+      if(aiCalls>=100||session.aiRun.pages>=100){respond(429,{error:"AI beta processing limit reached."});return;}
       aiActive++;aiSessions.add(session);aiCalls++;session.aiRun.pages++;
     }
     try{
     if(ai){
       const run=session.aiRun!;
-      if(!run.focus){stage="openai_plan";const plan=await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
+      if(!run.focus){stage="openai_plan";const plan=simpleMailPlan(request,run.zone)||await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
       query=run.query;focus=run.focus;
     }
     stage="gmail_search";
-    const params=new URLSearchParams({maxResults:"10",q:query});
+    const batchSize=ai?5:10;
+    const params=new URLSearchParams({maxResults:String(batchSize),q:query});
     if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
     if(token)params.set("pageToken",token);
     const result=await gmail<{messages?:{id?:string}[];nextPageToken?:string;resultSizeEstimate?:number}>(session,"messages?"+params);
@@ -431,7 +460,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         if(!emailModel.enabled||data.get("aiConsent")!=="yes"){reply(403,{error:"OpenAI must be configured and consent is required."});return true;}
         if(!request||request.length>200){reply(400,{error:"Enter a request of 1–200 characters."});return true;}
         if(aiSessions.has(session)){reply(429,{error:"The previous request is still processing. Try again shortly."});return true;}
-        session.aiRun={request,query:"",focus:"",pages:0};reply(200,{ok:true});return true;
+        session.aiRun={request,query:"",focus:"",pages:0,zone:(data.get("zone")??"UTC").slice(0,80)};reply(200,{ok:true});return true;
       }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
