@@ -20,7 +20,7 @@ const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c => 
 const secret = () => randomBytes(32).toString("base64url");
 
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
-type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean };
+type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean; summaryReturn?:boolean };
 type ApprovedDraft = MailDraft & { id:string; expires:number };
 type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number}; };
 type GoogleHeader = { name?: string; value?: string };
@@ -328,8 +328,13 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     const path = url.pathname;
-    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/agent", "/gmail/summary-batch", "/gmail/disconnect", "/gmail/alerts", "/gmail/match", "/gmail/compose", "/gmail/authorize-send", "/gmail/review", "/gmail/send", "/gmail/cancel"].includes(path) && !path.startsWith("/gmail/message/")) return false;
+    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/agent", "/gmail/chat-status", "/gmail/chat-start", "/gmail/summary-batch", "/gmail/disconnect", "/gmail/alerts", "/gmail/match", "/gmail/compose", "/gmail/authorize-send", "/gmail/review", "/gmail/send", "/gmail/cancel"].includes(path) && !path.startsWith("/gmail/message/")) return false;
     sweep();
+    if(path==="/gmail/chat-status"&&req.method==="GET"){
+      const session=sessions.get(cookie(req,"__Host-cea_session"));
+      res.writeHead(200,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});
+      res.end(JSON.stringify({connected:Boolean(session),configured:emailModel.enabled,gmailEnabled:enabled}));return true;
+    }
     if (!enabled) { page(res, 503, "<section><h2>Gmail configuration incomplete</h2><p>The server needs a valid Google OAuth client and HTTPS callback URL.</p></section>"); return true; }
     if (req.method === "POST" && req.headers.origin !== origin) {
       page(res, 403, "<p>Request rejected. Return to <a href='/gmail'>Gmail</a>.</p>"); return true;
@@ -342,8 +347,9 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         if (pending.size >= LIMIT || (!upgrade&&sessions.size >= LIMIT)) { page(res, 503, "<p>Test capacity reached. Try again later.</p>"); return true; }
         pending.delete(cookie(req, "__Host-cea_state"));
         const key = secret(), state = secret(), verifier = secret();
-        const agentReturn=!upgrade&&(await form(req).catch(()=>new URLSearchParams())).get("return")==="agent";
-        pending.set(key, { state, verifier, expires: Date.now() + STATE_TTL, upgradeSessionId, agentReturn });
+        const returnTarget=!upgrade?(await form(req).catch(()=>new URLSearchParams())).get("return"):null;
+        const agentReturn=returnTarget==="agent",summaryReturn=returnTarget==="summary";
+        pending.set(key, { state, verifier, expires: Date.now() + STATE_TTL, upgradeSessionId, agentReturn, summaryReturn });
         setCookie(res, "__Host-cea_state", key, STATE_TTL / 1000);
         const params = new URLSearchParams({
           client_id: config.clientId, redirect_uri: config.redirectUri, response_type: "code",
@@ -396,7 +402,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const sessionId = secret();
         sessions.set(sessionId, user);
         setCookie(res, "__Host-cea_session", sessionId, Math.floor((user.expires - Date.now()) / 1000));
-        redirect(res, upgradeSession?"/gmail/compose":attempt.agentReturn?"/gmail/agent":"/gmail");
+        redirect(res, upgradeSession?"/gmail/compose":attempt.summaryReturn?"/#summary":attempt.agentReturn?"/gmail/agent":"/gmail");
         return true;
       }
       if (path === "/gmail/disconnect" && req.method === "POST") {
@@ -411,7 +417,14 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       }
       if (Date.now() - session.windowStart > 60_000) { session.windowStart = Date.now(); session.requests = 0; }
       if (++session.requests > 12) { page(res, 429, "<p>Too many requests. Wait a minute and try again.</p>"); return true; }
-      if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
+      if(path==="/gmail/chat-start"&&req.method==="POST"){
+        const data=await form(req,6144),request=(data.get("q")??"").trim();
+        const reply=(status:number,body:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(body));};
+        if(!emailModel.enabled||data.get("aiConsent")!=="yes"){reply(403,{error:"OpenAI must be configured and consent is required."});return true;}
+        if(!request||request.length>200){reply(400,{error:"Enter a request of 1–200 characters."});return true;}
+        if(aiSessions.has(session)){reply(429,{error:"The previous request is still processing. Try again shortly."});return true;}
+        session.aiRun={request,query:"",focus:"",pages:0};reply(200,{ok:true});return true;
+      }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
       }else if(path==="/gmail/compose"&&req.method==="GET"){
