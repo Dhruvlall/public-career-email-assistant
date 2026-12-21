@@ -1,7 +1,7 @@
 export {};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const thread=el("chat-thread"),connection=el("chat-connection"),connect=el<HTMLFormElement>("chat-connect"),send=el<HTMLButtonElement>("chat-send"),input=el<HTMLTextAreaElement>("chat-input"),consent=el<HTMLInputElement>("chat-consent"),stop=el<HTMLButtonElement>("chat-stop"),clear=el<HTMLButtonElement>("chat-clear");
-let ready=false,busy=false,stopping=false,maxEmails=500;
+let ready=false,busy=false,stopping=false,maxEmails=500,browserMode=false;
 const initial=thread.innerHTML;
 function add(parent:HTMLElement,tag:string,text:string){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;}
 function bubble(user:boolean,text:string){
@@ -16,9 +16,11 @@ async function status(){
    if(!response.ok)throw new Error("Could not check Gmail connection.");
    const info=await response.json();
    ready=Boolean(info.connected&&info.configured&&info.gmailEnabled);connect.hidden=Boolean(info.connected)||!info.gmailEnabled;
-   const provider=info.provider==="Qwen · Ollama"?info.provider:"OpenAI";
+   browserMode=info.provider==="Qwen · on-device";
+   const provider=browserMode?"Qwen · on-device":info.provider==="Qwen · Ollama"?info.provider:"OpenAI";
    connection.textContent=!info.gmailEnabled?"Gmail connection is unavailable":!info.configured?provider+" model not configured":info.connected?"Gmail connected · "+provider:"Connect Gmail to start chatting";
    el("chat-consent-provider").textContent=provider;
+   if(browserMode&&!("gpu" in navigator)){ready=false;connection.textContent="Qwen needs WebGPU. Use a compatible Chrome or Edge browser, or the inbox summary.";el("chat-local-fallback").hidden=false;}else{el("chat-local-fallback").hidden=false;}
    maxEmails=info.maxEmails===200?200:500;el("chat-limit").textContent=String(maxEmails);
  }catch{ready=false;connection.textContent="Could not check the connection. Refresh to retry.";}
  controls();
@@ -57,11 +59,22 @@ async function runChat(request:string){
  bubble(true,request);const answer=bubble(false,"");const progress=add(answer,"p","Searching your mailbox…");
  let count=0,failed=0,token="";const seen=new Set<string>(),tokens=new Set<string>();
  try{
-   await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone},12000);
+   const qwen=browserMode?await import("./browser-qwen.js"):undefined;
+   let query="";
+   if(qwen){
+     progress.textContent="Preparing Qwen on your device…";
+     await qwen.loadQwen(text=>progress.textContent=text);
+     if(stopping){progress.textContent="Stopped before accessing emails.";return;}
+     progress.textContent="Understanding your request…";
+     query=await qwen.planQwen(request,zone);
+     if(stopping){progress.textContent="Stopped before accessing emails.";return;}
+   }
+   await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone,...(qwen?{mode:"browser",query}:{})},12000);
    // The start route counts toward the existing per-session request limit.
    await wait(6100);
    while(!stopping){
-     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:"ai",zone},130000);
+     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:qwen?"browser":"ai",zone},130000);
+     if(qwen&&Array.isArray(data.summaries)){progress.textContent="Qwen is reading this batch on your device…";Object.assign(data,await qwen.digestQwen(request,data.summaries));}
      if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
      if(typeof data.answer==="string"&&data.answer.trim()){const reply=add(answer,"p",data.answer);reply.style.whiteSpace="pre-wrap";}
      for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
