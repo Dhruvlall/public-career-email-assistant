@@ -158,3 +158,7 @@ service restart clears the short-lived Gmail sessions and beta counters.
 Guest uploads automatically extract text from PDF, DOCX or TXT (4 MB limit). TXT remains in the browser; PDFs and DOCX are processed temporarily on the server. DOCX extracts the main document, not images or embedded objects. Review the extracted text before matching. Gmail resume matching also accepts these formats. Python 3 is required alongside Poppler for DOCX extraction.
 
 The Gmail beta now offers Ask for summaries: enter a sender, topic, unread-email request, date phrase or Gmail search query and receive extractive summaries of up to ten matching messages, with links to their sources. Date phrases use rolling time windows. This is a limited natural-language parser, not a generative model. Google test-account restrictions remain unchanged.
+
+## All-email summary agent
+
+The Gmail Ask for summaries and Summarize all emails actions now follow Gmail pagination automatically in batches of ten. The agent displays one extractive summary per message, progress, source links, and errors; users can pause or resume/retry. Processing lasts only while the page is open and the Gmail session remains authorized. Normal searches cover inbox, archived and sent mail; specify in:anywhere to include Spam and Trash. No new scopes, permanent email storage or automatic sending are introduced.

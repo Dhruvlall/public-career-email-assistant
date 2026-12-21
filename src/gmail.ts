@@ -38,18 +38,18 @@ function setCookie(res: ServerResponse, name: string, value: string, maxAge: num
   res.setHeader("Set-Cookie", [...values, name + "=" + value + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + maxAge]);
 }
 
-function page(res: ServerResponse, status: number, content: string) {
+function page(res: ServerResponse, status: number, content: string, summaryAgent=false) {
   res.writeHead(status, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store, private",
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"+(summaryAgent?"; script-src 'self'; connect-src 'self'":"")
   });
   res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Career &amp; Email Assistant</title><style>
   *{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;background:#f4f6fa;color:#18263b;margin:0}main{max-width:820px;margin:auto;padding:36px 22px}header{border-bottom:1px solid #d7dfeb;padding-bottom:15px;margin-bottom:28px}h1{font-size:1.8rem;line-height:1.2;margin:0 0 12px}h2{font-size:1.25rem;margin-top:25px}a{color:#174c9a}form{margin:12px 0}button,.button{background:#174c9a;color:white;border:0;border-radius:7px;padding:10px 16px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}button.secondary{background:#e7edf5;color:#23405f}section,article{background:white;border:1px solid #dbe2ed;border-radius:12px;padding:20px;margin:12px 0}p{margin:8px 0}small,.muted{color:#536478}.nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center}textarea{display:block;width:100%;font:inherit;padding:12px;border:1px solid #a8b6c9;border-radius:7px;resize:vertical}details{margin:14px 0}summary{cursor:pointer;font-weight:600}ul{padding-left:24px}input{font:inherit;width:min(100%,420px);padding:10px;border:1px solid #a8b6c9;border-radius:7px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;font-weight:600}.notice{border-left:4px solid #174c9a;padding:9px 14px;background:#e8effa}.message-title{font-weight:650;overflow-wrap:anywhere}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #e1a822;outline-offset:3px}
-  </style><main><header><h1>Career &amp; Email Assistant</h1><p class="muted">Private Gmail connection · Test version</p></header>${content}<footer style="border-top:1px solid #d7dfeb;margin-top:24px;padding:16px 0"><a href="/privacy">Privacy notice</a> · <a href="/terms">Beta terms</a> · <a href="/">Guest tools</a></footer></main></html>`);
+  </style><main><header><h1>Career &amp; Email Assistant</h1><p class="muted">Private Gmail connection · Test version</p></header>${content}<footer style="border-top:1px solid #d7dfeb;margin-top:24px;padding:16px 0"><a href="/privacy">Privacy notice</a> · <a href="/terms">Beta terms</a> · <a href="/">Guest tools</a></footer></main>${summaryAgent?'<script type="module" src="/assets/gmail-summary.js"></script>':""}</html>`);
 }
 
 function redirect(res: ServerResponse, target: string) {
@@ -165,10 +165,10 @@ export function normalizeMailQuery(input:string):string {
 /** Translate common summary requests into Gmail search filters. Raw Gmail queries still work. */
 export function summaryMailQuery(input:string):string {
   let query=input.trim().replace(/^(?:please\s+|can you\s+|could you\s+)*/i,"").replace(/^summari[sz]e\s+/i,"").replace(/[?]$/,"").trim();
-  query=query.replace(/^(?:(?:all|the|my|any|an?|most recent|latest|recent)\s+)+/i,"");
+  query=query.replace(/^(?:(?:all|every|the|my|any|an?|most recent|latest|recent)\s+)+/i,"");
   const unread=/^unread\s+/i.test(query);
   if(unread)query=query.replace(/^unread\s+/i,"");
-  query=query.replace(/^(?:e-?mails?|messages?)\b\s*/i,"").replace(/^i received\s*/i,"").trim();
+  query=query.replace(/^(?:e-?mails?|mails?|messages?)\b\s*/i,"").replace(/^i received\s*/i,"").trim();
   let date="";
   if(/\btoday$/i.test(query)){date="newer_than:1d";query=query.replace(/\btoday$/i,"").trim();}
   else if(/\blast week$/i.test(query)){date="newer_than:7d";query=query.replace(/\blast week$/i,"").trim();}
@@ -218,7 +218,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
   const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a><a class="button" href="/gmail/compose">Compose email</a><a href="/account">My account</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of Gmail</button></form><small>${session.canSend?"Read and send enabled. Each message requires a review and explicit approval.":"Read-only access. Sending requires separate permission."} Messages cannot be deleted or edited.</small></section>`;
   const login = () => `<section><h2>Connect your Gmail</h2><p>Search your own mailbox by sender, subject, date or keyword, and open any matching email for its summary. Also read existing LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. See the <a href="/privacy">privacy notice</a> before connecting. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
 
-  const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button name="action" value="summary">Ask for summaries</button> <button class="secondary" name="action" value="search">Find emails</button></form><small>Use Ask for summaries of up to ten matching emails or Find emails to browse results. Only your connected mailbox is searched.</small></section>`;
+  const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button name="action" value="summary">Ask for summaries</button> <button class="secondary" name="action" value="search">Find emails</button></form><form method="post" action="/gmail/search"><input type="hidden" name="q" value="Summarize every email"><button name="action" value="summary">Summarize all emails</button></form><small>Ask for summaries automatically processes every matching email in batches. Only your connected mailbox is searched.</small></section>`;
   async function listing(res: ServerResponse, session: Session, query: string, title: string, pageToken="",displayQuery="") {
     const params = new URLSearchParams({ maxResults: "10", q: query });
     if(pageToken)params.set("pageToken",pageToken);
@@ -245,18 +245,31 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     return `<section><h2>Email summary · local NLP</h2>${excerpt?"<p class='notice'>Only a short email preview was available. The summary is incomplete.</p>":""}<h3>Key points</h3>${bullets(summary.bullets,"Not enough readable text.")}<h3>Possible actions mentioned</h3>${bullets(summary.actionLines,"No explicit action detected.")}<h3>Dates and times mentioned</h3>${bullets(summary.dateLines,"No explicit date or time detected.")}<small>${escape(summary.note)}</small></section>`;
   };
 
-  async function summarizeMatches(res:ServerResponse,session:Session,request:string){
+  function summaryAgentPage(res:ServerResponse,session:Session,request:string){
+    page(res,200,nav(session)+searchForm(request)+`<section id="summary-agent"><h2>Email summary agent</h2><p>${escape(request)}</p><input type="hidden" id="agent-query" value="${escape(request)}"><p class="muted">Automatically reads matching messages in batches of ten, including archived and sent mail. Spam and Trash are excluded unless explicitly requested with in:anywhere. Keep this page open. No emails are sent, edited or deleted.</p><p role="status" aria-live="polite" id="agent-status">Starting…</p><div class="nav"><button type="button" id="agent-pause" class="secondary">Pause</button><button type="button" id="agent-resume" hidden>Resume / retry</button></div><noscript>JavaScript is required to run all batches. Use Find emails to browse individual messages.</noscript></section><div id="agent-results"></div>`,true);
+  }
+
+  async function summaryBatch(req:IncomingMessage,res:ServerResponse,session:Session){
+    const fields=await form(req,6144);
+    const request=(fields.get("q")??"").trim(), token=fields.get("pageToken")??"";
+    const respond=(status:number,data:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(data));};
+    if(!request||request.length>200||!validPageToken(token)){respond(400,{error:"Invalid summary request"});return;}
     const query=summaryMailQuery(request);
-    const result=await gmail<{messages?:{id?:string}[];nextPageToken?:string}>(session,"messages?"+new URLSearchParams({maxResults:"10",q:query}));
+    const params=new URLSearchParams({maxResults:"10",q:query});
+    if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
+    if(token)params.set("pageToken",token);
+    const result=await gmail<{messages?:{id?:string}[];nextPageToken?:string;resultSizeEstimate?:number}>(session,"messages?"+params);
     const ids=(result.messages??[]).map(x=>x.id??"").filter(x=>ID.test(x)).slice(0,10);
     const messages=await Promise.allSettled(ids.map(id=>gmail<GoogleMessage>(session,"messages/"+encodeURIComponent(id)+"?format=full")));
-    const cards=messages.map((record,i)=>{
-      if(record.status!=="fulfilled")return "<p class='notice'>A matching email could not be loaded.</p>";
+    const summaries=messages.map((record,i)=>{
+      const id=ids[i];
+      if(record.status!=="fulfilled")return {id,error:"Could not load this message. Open the source to retry."};
       const message=record.value;
       const body=plainText(message.payload)||htmlToText(htmlBody(message.payload));
-      return `<article><h2>${escape(header(message,"Subject")||"(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${summaryBox(body||message.snippet||"",header(message,"Subject"),!body)}<a href="/gmail/message/${encodeURIComponent(ids[i])}">Read source email</a></article>`;
-    }).join("");
-    page(res,200,nav(session)+searchForm(request)+`<section><h2>Summary results</h2><p>${escape(request)}</p><p class="muted">Search: ${escape(query)} · Up to 10 matching messages. Today, yesterday and last week use rolling time windows. Summaries use original text, not generative AI.</p>${result.nextPageToken?"<p>More messages match. Use Find emails or narrow your request to see other results.</p>":""}</section>`+(cards||"<p>No matching emails. Try another sender, subject or date range.</p>"));
+      return {id,subject:header(message,"Subject")||"(No subject)",sender:header(message,"From"),date:header(message,"Date"),excerpt:!body,...summarizeEmail(body||message.snippet||"",header(message,"Subject"))};
+    });
+    const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
+    respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query});
   }
 
   async function matchResume(req:IncomingMessage,res:ServerResponse,session:Session) {
@@ -288,7 +301,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     const path = url.pathname;
-    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/disconnect", "/gmail/alerts", "/gmail/match", "/gmail/compose", "/gmail/authorize-send", "/gmail/review", "/gmail/send", "/gmail/cancel"].includes(path) && !path.startsWith("/gmail/message/")) return false;
+    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/summary-batch", "/gmail/disconnect", "/gmail/alerts", "/gmail/match", "/gmail/compose", "/gmail/authorize-send", "/gmail/review", "/gmail/send", "/gmail/cancel"].includes(path) && !path.startsWith("/gmail/message/")) return false;
     sweep();
     if (!enabled) { page(res, 503, "<section><h2>Gmail configuration incomplete</h2><p>The server needs a valid Google OAuth client and HTTPS callback URL.</p></section>"); return true; }
     if (req.method === "POST" && req.headers.origin !== origin) {
@@ -369,7 +382,9 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       }
       if (Date.now() - session.windowStart > 60_000) { session.windowStart = Date.now(); session.requests = 0; }
       if (++session.requests > 12) { page(res, 429, "<p>Too many requests. Wait a minute and try again.</p>"); return true; }
-      if(path==="/gmail/compose"&&req.method==="GET"){
+      if(path==="/gmail/summary-batch"&&req.method==="POST"){
+        await summaryBatch(req,res,session);
+      }else if(path==="/gmail/compose"&&req.method==="GET"){
         page(res,200,nav(session)+(session.canSend?composeForm():sendConsent()));
       }else if(path==="/gmail/review"&&req.method==="POST"){
         if(!session.canSend){page(res,403,nav(session)+sendConsent());return true;}
@@ -420,7 +435,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const query = fields.get("q")?.trim() ?? "";
         const pageToken=fields.get("pageToken")??"";
         if (!query || query.length > 200 || !validPageToken(pageToken)) { page(res, 400, "<p>Enter a search of 1–200 characters. <a href='/gmail'>Back</a>.</p>"); return true; }
-        if(fields.get("action")==="summary")await summarizeMatches(res,session,query);
+        if(fields.get("action")==="summary")summaryAgentPage(res,session,query);
         else await listing(res, session, normalizeMailQuery(query), "Matching emails", pageToken, query);
       } else if (path.startsWith("/gmail/message/") && req.method === "GET") {
         const id = path.slice("/gmail/message/".length);

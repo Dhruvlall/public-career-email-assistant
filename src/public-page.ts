@@ -27,7 +27,7 @@ export const homepage = `<!doctype html>
 <div class="controls"><button type="submit">Compare pasted jobs</button><button type="reset" class="secondary">Clear</button></div>
 </form><div class="result" id="match-result" aria-live="polite" hidden></div></section>
 <section class="panel" id="summary" role="tabpanel" aria-labelledby="tab-summary" hidden>
-<h2>Summarize an email</h2><div class="beta"><div><h3>Find and summarize any email</h3><p class="subtle">Connect your own Gmail test account and ask to summarize emails from a sender, about a topic, unread emails or a date range.</p></div><a href="/gmail">Search &amp; summarize Gmail</a></div><p class="subtle">Or paste an email below. Get key points, possible actions, and stated dates from the original message. Do not paste passwords or one-time codes.</p>
+<h2>Summarize an email</h2><div class="beta"><div><h3>Find and summarize any email</h3><p class="subtle">Connect your own Gmail test account and ask to summarize every email, or filter by sender, topic, unread status or date range.</p></div><a href="/gmail">Search &amp; summarize Gmail</a></div><p class="subtle">Or paste an email below. Get key points, possible actions, and stated dates from the original message. Do not paste passwords or one-time codes.</p>
 <form id="summary-form" autocomplete="off"><label for="subject">Email subject (optional)</label><input id="subject" maxlength="500"><label for="email">Email text</label><textarea id="email" rows="10" minlength="10" maxlength="24000" required placeholder="Paste the email you want to summarize..."></textarea><div class="controls"><button type="submit">Summarize email</button><button type="reset" class="secondary">Clear</button></div></form><div class="result" id="summary-result" aria-live="polite" hidden></div></section>
 <section class="panel" id="draft" role="tabpanel" aria-labelledby="tab-draft" hidden>
 <h2>Draft a recruiter email</h2><p class="subtle">Provide the real role and your relevant experience. Review and copy the draft into your email app; nothing is sent automatically.</p>
@@ -47,7 +47,8 @@ export function verifiedHomepage(token=process.env.GOOGLE_SITE_VERIFICATION??"")
 
 const assets: Record<string,string> = {
   "/assets/public-ui.js": "public-ui.js",
-  "/assets/analysis.js": "analysis.js"
+  "/assets/analysis.js": "analysis.js",
+  "/assets/gmail-summary.js": "gmail-summary.js"
 };
 export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:string) {
   if (pathname !== "/" && !Object.hasOwn(assets,pathname) && !Object.hasOwn(policyPages,pathname)) return false;
