@@ -99,3 +99,16 @@ The test deployment uses temporary sessions and does not offer email sending.
 
 `npm test` builds the server and runs tests (Poppler/pdftotext must be installed).
 The Docker build installs Poppler and runs the tests before packaging the app.
+
+## Public guest workspace
+
+The service root now hosts a public, account-free workspace. Paste résumé and
+job descriptions (separate jobs with a line of three hyphens), summarize pasted
+email text, or create and copy a recruiter draft. The browser runs the same
+extractive matching and summarization functions locally; input is not sent to
+the server, saved to browser storage, or sent to an external model. There is no
+automatic email sending, live job search, or unauthenticated PDF upload. The
+separate Gmail beta remains restricted to authorized Google OAuth accounts.
+The /health diagnostic and authenticated /mcp endpoint are unchanged. The
+public workspace is not a substitute for OAuth verification, durable per-user
+accounts, or the production multi-user MCP authorization flow.

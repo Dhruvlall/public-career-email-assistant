@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 import { createGmailHandler } from "./gmail.js";
+import { handlePublic } from "./public-page.js";
 import { matchJob, summarizeEmail } from "./career.js";
 
 const port = Number(process.env.PORT ?? 3000);
@@ -123,13 +124,14 @@ const httpServer = createServer(async (req, res) => {
   const requestUrl = new URL(req.url ?? "/", "http://localhost");
   const pathname = requestUrl.pathname.replace(/\/+$/, "") || "/";
 
-  // Public diagnostic endpoint. Also serve it at / and /health/ to make
-  // browser-based deployment checks unambiguous.
-  if ((pathname === "/health" || pathname === "/") && req.method === "GET") {
+  // Public diagnostics remain at /health; / is the guest workspace.
+  if (pathname === "/health" && req.method === "GET") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify({ status: "ok", service: "career-email-assistant", path: pathname }));
     return;
   }
+
+  if (handlePublic(req, res, pathname)) return;
 
   if (await gmailHandler.handle(req, res, requestUrl)) return;
 

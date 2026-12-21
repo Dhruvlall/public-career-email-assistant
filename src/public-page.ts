@@ -1,0 +1,60 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { readFileSync } from "node:fs";
+
+export const homepage = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Career & Email Assistant</title>
+<style>
+:root{color-scheme:light;--ink:#152d31;--muted:#526866;--accent:#176b59;--line:#d9e3dd;--paper:#fff;--bg:#f3f7f3}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}header{border-bottom:1px solid var(--line);background:white}.shell{max-width:1040px;margin:auto;padding:0 24px}.top{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:76px}.brand{font-weight:800;letter-spacing:-.04em;font-size:1.18rem;color:var(--ink);text-decoration:none}main{padding-top:44px!important;padding-bottom:54px!important}h1{font-size:clamp(2rem,4vw,3.3rem);line-height:1.12;letter-spacing:-.055em;max-width:680px;margin:0 0 16px}h2{font-size:1.4rem;letter-spacing:-.035em;margin:0 0 8px}h3{font-size:1.03rem;margin:16px 0 4px}p{margin:0 0 12px}.lead{max-width:660px;color:var(--muted);font-size:1.06rem}.tabs{display:flex;gap:6px;flex-wrap:wrap;padding:8px;background:#e2ebe5;border-radius:12px;margin:28px 0 20px}button,a.button{font:inherit;font-weight:650;padding:11px 16px;border:none;border-radius:8px;cursor:pointer;background:var(--accent);color:white;text-decoration:none;display:inline-block}button.tab{background:transparent;color:var(--ink);flex:1;white-space:nowrap}button.tab[aria-selected="true"]{background:white;box-shadow:0 1px 5px #263f3020}button.secondary{border:1px solid var(--line);color:var(--accent);background:white}.panel{padding:26px;background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:0 6px 24px #14281c09}.fields{display:grid;grid-template-columns:1fr 1fr;gap:18px}.fields>div{min-width:0}label{font-weight:650;display:block;margin:12px 0 5px}textarea,input{font:inherit;color:var(--ink);border:1px solid #b6c9bf;background:#fbfdfb;border-radius:8px;padding:12px;width:100%}textarea{resize:vertical;min-height:90px}textarea:focus,input:focus,button:focus-visible,a:focus-visible{outline:3px solid #90cabb;outline-offset:2px}.controls{display:flex;align-items:center;gap:10px;margin-top:18px;flex-wrap:wrap}.subtle{color:var(--muted);font-size:.92rem}.result{margin-top:22px;border-top:1px solid var(--line);padding-top:18px;overflow-wrap:anywhere}.result article{padding:16px;border:1px solid var(--line);border-radius:10px;margin-top:12px;background:#f9fbfa}.result ul{padding-left:24px}.result pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.note{margin-top:22px;color:var(--muted);font-size:.9rem;padding:16px 0;border-top:1px solid var(--line)}.footer{border-top:1px solid var(--line);color:var(--muted);font-size:.9rem;padding:22px 0}.beta{margin:20px 0 0;padding:20px;border:1px solid var(--line);border-radius:12px;display:flex;gap:20px;align-items:center;justify-content:space-between}.beta p{margin:4px 0}.beta a{color:var(--accent);white-space:nowrap;font-weight:650}.error{color:#aa3226;font-weight:650}[hidden]{display:none!important}@media(max-width:620px){.shell{padding-left:16px;padding-right:16px}.fields{grid-template-columns:1fr}.panel{padding:18px}.top{min-height:68px;align-items:center}.brand{font-size:1rem}.tabs{gap:2px}button.tab{font-size:.9rem;padding:10px 6px}.beta{align-items:flex-start;flex-direction:column}.top .button{font-size:.85rem;padding:9px}main{padding-top:30px!important}}
+</style>
+</head><body>
+<header><div class="shell top"><a class="brand" href="/">Career &amp; Email Assistant</a><a class="button" href="/gmail">Connect Gmail (beta)</a></div></header>
+<main class="shell">
+<h1>Find the right role. Make email easier.</h1>
+<p class="lead">Compare your résumé with jobs you choose, summarize emails, and prepare recruiter messages. Guest tools run in your browser; no account is needed.</p>
+<div class="tabs" role="tablist" aria-label="Assistant tools">
+<button type="button" class="tab" id="tab-match" role="tab" aria-controls="match" aria-selected="true">Job match</button>
+<button type="button" class="tab" id="tab-summary" role="tab" aria-controls="summary" aria-selected="false" tabindex="-1">Email summary</button>
+<button type="button" class="tab" id="tab-draft" role="tab" aria-controls="draft" aria-selected="false" tabindex="-1">Email draft</button>
+</div>
+<section class="panel" id="match" role="tabpanel" aria-labelledby="tab-match">
+<h2>Compare your résumé to job descriptions</h2><p class="subtle">Paste one or more real job descriptions, including titles and requirements. Separate jobs with a line containing three hyphens (---).</p>
+<form id="match-form" autocomplete="off">
+<div class="fields"><div><label for="resume">Résumé text</label><textarea id="resume" rows="10" minlength="30" maxlength="50000" required placeholder="Skills, work experience, projects, education..."></textarea></div><div><label for="jobs">Job descriptions</label><textarea id="jobs" rows="10" minlength="20" maxlength="50000" required placeholder="Role title&#10;Company: ...&#10;Location: ...&#10;Requirements: ..."></textarea></div></div>
+<div class="controls"><button type="submit">Compare jobs</button><button type="reset" class="secondary">Clear</button></div>
+</form><div class="result" id="match-result" aria-live="polite" hidden></div></section>
+<section class="panel" id="summary" role="tabpanel" aria-labelledby="tab-summary" hidden>
+<h2>Summarize an email</h2><p class="subtle">Get key points, possible actions, and stated dates from the original message. Do not paste passwords or one-time codes.</p>
+<form id="summary-form" autocomplete="off"><label for="subject">Email subject (optional)</label><input id="subject" maxlength="500"><label for="email">Email text</label><textarea id="email" rows="10" minlength="10" maxlength="24000" required placeholder="Paste the email you want to summarize..."></textarea><div class="controls"><button type="submit">Summarize email</button><button type="reset" class="secondary">Clear</button></div></form><div class="result" id="summary-result" aria-live="polite" hidden></div></section>
+<section class="panel" id="draft" role="tabpanel" aria-labelledby="tab-draft" hidden>
+<h2>Draft a recruiter email</h2><p class="subtle">Provide the real role and your relevant experience. Review and copy the draft into your email app; nothing is sent automatically.</p>
+<form id="draft-form" autocomplete="off"><div class="fields"><div><label for="role">Role</label><input id="role" maxlength="150" required></div><div><label for="company">Company</label><input id="company" maxlength="150" required></div></div><label for="name">Recipient name (optional)</label><input id="name" maxlength="120"><label for="experience">Relevant experience</label><textarea id="experience" rows="6" minlength="10" maxlength="3000" required></textarea><div class="controls"><button type="submit">Create draft</button><button type="reset" class="secondary">Clear</button></div></form><div class="result" id="draft-result" aria-live="polite" hidden></div></section>
+<section class="beta"><div><h2>Use your own inbox</h2><p class="subtle">The Gmail beta supports reading, summaries and résumé PDF matching from existing job-alert emails for authorized Google test accounts. It cannot send emails.</p></div><a href="/gmail">Open Gmail beta →</a></section>
+<p class="note">Guest tools do not upload or save pasted text. The browser processes it locally until you clear the fields or leave the page. Matching uses visible text and recognized skill terms; summaries are extractive, not generative AI. Jobs are not verified live vacancies. Review results against the original source.</p>
+<noscript><p class="error">Enable JavaScript to use the local guest tools.</p></noscript>
+</main><footer class="footer"><div class="shell">Career &amp; Email Assistant · Public guest preview</div></footer>
+<script type="module" src="/assets/public-ui.js"></script></body></html>`;
+
+const assets: Record<string,string> = {
+  "/assets/public-ui.js": "public-ui.js",
+  "/assets/analysis.js": "analysis.js"
+};
+export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:string) {
+  if (pathname !== "/" && !Object.hasOwn(assets,pathname)) return false;
+  if (req.method !== "GET" && req.method !== "HEAD") {res.writeHead(405,{Allow:"GET, HEAD"});res.end();return true;}
+  const root = pathname === "/";
+  const content = root ? homepage : readFileSync(new URL(assets[pathname],import.meta.url),"utf8");
+  res.writeHead(200, {
+    "Content-Type":root?"text/html; charset=utf-8":"text/javascript; charset=utf-8",
+    "Cache-Control":"no-store",
+    "X-Content-Type-Options":"nosniff",
+    "X-Frame-Options":"DENY",
+    "Referrer-Policy":"no-referrer",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    "Permissions-Policy":"camera=(), microphone=(), geolocation=()"
+  });
+  res.end(req.method==="HEAD"?undefined:content);
+  return true;
+}
