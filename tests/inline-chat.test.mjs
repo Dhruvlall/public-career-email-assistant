@@ -74,6 +74,13 @@ test("browser Qwen requires session and consent, returns only authorized email t
    const blocked=await post("/gmail/summary-batch",{q:"Summarize every email",mode:"ai"},session);assert.equal(blocked.status,403);
    const batch=await post("/gmail/summary-batch",{q:"Summarize every email",mode:"browser"},session);
    assert.equal(batch.status,200);const result=await batch.json();assert.equal(result.summaries[0].body,"Review the project report.");assert.equal(result.summaries[0].id,"first");assert.equal(result.summaries[0].token,undefined);
+   const quick=await post("/gmail/chat-start",{q:"Summarize my inbox",aiConsent:"yes",mode:"browser",auto:"yes"},session);
+   assert.equal(quick.status,200);assert.equal((await quick.json()).fast,true);
+   const fastBatch=await post("/gmail/summary-batch",{q:"Summarize my inbox",mode:"browser"},session);
+   assert.equal(fastBatch.status,200);const fastData=await fastBatch.json();assert.equal(fastData.fast,true);assert.equal(fastData.query,"in:inbox");assert.equal(fastData.summaries[0].body,undefined);assert.deepEqual(fastData.summaries[0].bullets,["Review the project report."]);
+   const detailed=await post("/gmail/chat-start",{q:"Draft a reply to the meeting",aiConsent:"yes",mode:"browser",auto:"yes"},session);
+   assert.equal(detailed.status,200);assert.equal((await detailed.json()).needsModel,true);
+   assert.equal((await post("/gmail/summary-batch",{q:"Draft a reply to the meeting",mode:"browser"},session)).status,403);
  } finally{handler.close();await new Promise(resolve=>server.close(resolve));}
 });
 
