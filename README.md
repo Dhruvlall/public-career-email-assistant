@@ -166,3 +166,8 @@ The Gmail Ask for summaries and Summarize all emails actions now follow Gmail pa
 ## OpenAI email agent (optional)
 
 The dedicated /gmail/agent screen offers AI-driven Gmail query planning and distinct summaries for each retrieved message. It is disabled unless a project administrator sets OPENAI_API_KEY as a sealed server variable and AI_GMAIL_ENABLED=true after reviewing Google Limited Use and OpenAI data controls. OPENAI_MODEL defaults to gpt-4.1-mini. The app requires a signed-in Gmail test account and explicit per-run consent before sending requested email text and metadata to OpenAI; it does not send Gmail tokens or attachments. Model requests use store:false. Each run is capped at 50 batches of ten messages and model input at 6,000 characters per email. There is a shared daily beta limit of 100 model batches per process; configure project budget controls separately. Test first using synthetic email data. Local summaries remain usable when the model is disabled.
+
+
+## Self-hosted Qwen with Ollama (optional)
+
+The administrator can select the private Ollama model adapter with `EMAIL_MODEL_PROVIDER=ollama`, `AI_GMAIL_ENABLED=true`, `OLLAMA_BASE_URL=http://ollama.railway.internal:11434`, and `OLLAMA_MODEL=qwen3:4b`. The model must already be installed and reachable on the private network. For local development only, `http://127.0.0.1:11434` is also supported. No OpenAI API key is used in Ollama mode. Keep Ollama private and disable cloud features. Do not expose its unauthenticated API to the public Internet. Provision enough memory and CPU for the selected model, and review hosting costs before deploying. Test with synthetic email content first.
