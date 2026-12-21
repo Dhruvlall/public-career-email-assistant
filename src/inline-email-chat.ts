@@ -47,19 +47,20 @@ async function post(path:string,body:Record<string,string>,timeout:number){
  return data;
 }
 const wait=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
-async function runChat(request:string,local=false){
+async function runChat(request:string){
  if(!ready||busy||!request)return;
  const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
  busy=true;stopping=false;controls();input.value="";consent.checked=false;el("chat-suggestions")?.remove();
- bubble(true,request);const answer=bubble(false,"");if(local)add(answer,"strong","Local summary (not OpenAI)");const progress=add(answer,"p","Searching your mailbox…");
+ bubble(true,request);const answer=bubble(false,"");const progress=add(answer,"p","Searching your mailbox…");
  let count=0,failed=0,token="";const seen=new Set<string>(),tokens=new Set<string>();
  try{
-   if(!local){await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone},12000);
+   await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone},12000);
    // The start route counts toward the existing per-session request limit.
-   await wait(6100);}
+   await wait(6100);
    while(!stopping){
-     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:local?"local-fallback":"ai",zone},75000);
+     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:"ai",zone},75000);
      if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
+     if(typeof data.answer==="string"&&data.answer.trim()){const reply=add(answer,"p",data.answer);reply.style.whiteSpace="pre-wrap";}
      for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
      if(!data.nextPageToken){progress.textContent=count?("Processed "+count+" emails"+(failed?" · "+failed+" unavailable":"")+"."):"No matching emails found.";break;}
      if(tokens.has(data.nextPageToken))throw Error("Gmail returned a repeated page. Start a new request.");
@@ -69,10 +70,7 @@ async function runChat(request:string,local=false){
    }
    if(stopping)progress.textContent="Stopped after "+count+" emails. Results are shown below.";
  }catch(error){progress.textContent=(count?"Processed "+count+" emails before stopping. ":"")+(error instanceof Error?error.message:"Request failed.");
-   if(!local&&error instanceof ChatRequestError&&["rate_limit","quota","auth","model_access","network","provider_error"].includes(error.category)){
-     const alternative=add(answer,"button","Use local summary instead (not AI)") as HTMLButtonElement;alternative.type="button";alternative.className="secondary";alternative.addEventListener("click",()=>{if(busy)return;alternative.disabled=true;void runChat(request,true);});
-     add(answer,"p","Local fallback supports simple requests for all, unread, today’s or yesterday’s emails, and does not send email text to OpenAI.");
-   }
+
  }
  finally{busy=false;controls();input.focus();}
 }
