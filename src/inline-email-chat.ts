@@ -1,7 +1,7 @@
 export {};
 const el=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const thread=el("chat-thread"),connection=el("chat-connection"),connect=el<HTMLFormElement>("chat-connect"),send=el<HTMLButtonElement>("chat-send"),input=el<HTMLTextAreaElement>("chat-input"),consent=el<HTMLInputElement>("chat-consent"),stop=el<HTMLButtonElement>("chat-stop"),clear=el<HTMLButtonElement>("chat-clear");
-let ready=false,busy=false,stopping=false;
+let ready=false,busy=false,stopping=false,maxEmails=500;
 const initial=thread.innerHTML;
 function add(parent:HTMLElement,tag:string,text:string){const node=document.createElement(tag);node.textContent=text;parent.append(node);return node;}
 function bubble(user:boolean,text:string){
@@ -16,7 +16,10 @@ async function status(){
    if(!response.ok)throw new Error("Could not check Gmail connection.");
    const info=await response.json();
    ready=Boolean(info.connected&&info.configured&&info.gmailEnabled);connect.hidden=Boolean(info.connected)||!info.gmailEnabled;
-   connection.textContent=!info.gmailEnabled?"Gmail connection is unavailable":!info.configured?"OpenAI model not configured":info.connected?"Gmail connected · OpenAI":"Connect Gmail to start chatting";
+   const provider=info.provider==="Qwen · Ollama"?info.provider:"OpenAI";
+   connection.textContent=!info.gmailEnabled?"Gmail connection is unavailable":!info.configured?provider+" model not configured":info.connected?"Gmail connected · "+provider:"Connect Gmail to start chatting";
+   el("chat-consent-provider").textContent=provider;
+   maxEmails=info.maxEmails===200?200:500;el("chat-limit").textContent=String(maxEmails);
  }catch{ready=false;connection.textContent="Could not check the connection. Refresh to retry.";}
  controls();
 }
@@ -58,14 +61,14 @@ async function runChat(request:string){
    // The start route counts toward the existing per-session request limit.
    await wait(6100);
    while(!stopping){
-     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:"ai",zone},75000);
+     const data=await post("/gmail/summary-batch",{q:request,pageToken:token,mode:"ai",zone},130000);
      if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
      if(typeof data.answer==="string"&&data.answer.trim()){const reply=add(answer,"p",data.answer);reply.style.whiteSpace="pre-wrap";}
      for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
      if(!data.nextPageToken){progress.textContent=count?("Processed "+count+" emails"+(failed?" · "+failed+" unavailable":"")+"."):"No matching emails found.";break;}
      if(tokens.has(data.nextPageToken))throw Error("Gmail returned a repeated page. Start a new request.");
      tokens.add(data.nextPageToken);token=data.nextPageToken;progress.textContent="Processed "+count+" emails. Reading more…";
-     if(count>=500){progress.textContent="Reached the 500-email beta limit. Narrow your request for more results.";break;}
+     if(count>=maxEmails){progress.textContent="Reached the "+maxEmails+"-email beta limit. Narrow your request for more results.";break;}
      await wait(6100);
    }
    if(stopping)progress.textContent="Stopped after "+count+" emails. Results are shown below.";
@@ -81,3 +84,4 @@ thread.addEventListener("click",event=>{const target=event.target;if(target inst
 input.addEventListener("keydown",event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();if(!send.disabled)el<HTMLFormElement>("summary-form").requestSubmit();}});
 el("tab-summary").addEventListener("click",()=>void status());
 void status();
+
