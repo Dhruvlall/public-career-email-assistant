@@ -11,11 +11,11 @@ A deployable starter for a multi-user career assistant exposed through an MCP se
 
 ## Important launch limitation
 
-This is a **starter**, not a finished public SaaS. Before inviting the public, implement individual user sign-in, per-user Google OAuth consent, encrypted token storage, tenant-scoped database queries, privacy/terms pages, rate limits, and security review. Do not use one shared Gmail credential for all users. The included bearer token is suitable only for a controlled beta; it is not a replacement for per-user identity.
+This is a **starter**, not a finished public SaaS. The public guest tools, individual basic sign-in, and per-user Gmail test authorization are implemented. Before opening Gmail to the public, finish Google verification, privacy/terms pages, monitoring, and a security review. If durable Google tokens are needed later, implement encrypted token storage and revocation. Do not use one shared Gmail credential for all users. The included bearer token is suitable only for a controlled beta; it is not a replacement for per-user identity.
 
 The app does not scrape LinkedIn. Use job-alert emails supplied by a user, an authorized job API, or job URLs/details the user provides. Do not bypass a site's access controls.
 
-Email tools only summarize or draft. Sending must be a separate, explicitly approved action after the user reviews the recipient, subject, and body.
+The private MCP email tools only summarize or draft. The browser Gmail beta sends only after separate per-user send authorization and approval of an exact recipient, subject and body.
 
 ## Local setup
 
@@ -30,7 +30,7 @@ Email tools only summarize or draft. Sending must be a separate, explicitly appr
 Deploy this repository as a Node service. Set:
 - `MCP_BEARER_TOKEN` to a strong random secret.
 - `PORT` is supplied by Railway automatically.
-- `DATABASE_URL` only after provisioning PostgreSQL and implementing the database-backed auth/data layer.
+- `DATABASE_URL` as a private connection reference to the PostgreSQL account database.
 
 Generate a Railway public domain after the service is healthy. Keep the MCP endpoint private until user-level authentication and OAuth are implemented.
 
@@ -69,10 +69,10 @@ Only a single service replica is supported during this test.
 
 Gmail pages can list the inbox, search email, list likely LinkedIn job alerts,
 display safe plain email text or a snippet, and produce local extractive summaries.
-They do not send, delete, or edit any email. The shared private MCP
+The optional sending beta is described below. No existing email is deleted or edited. The shared private MCP
 bearer token **cannot** access Gmail sessions. A production MCP OAuth flow,
 durable encrypted storage if needed, Google verification, privacy notices,
-and an independently reviewed send-approval flow remain necessary.
+and security review of the send-approval flow remain necessary.
 
 
 ## Local NLP and résumé matching beta
@@ -95,7 +95,7 @@ verify whether roles are still open, and named-skill detection is not exhaustive
 No external AI API receives email or résumé text; this phase uses local NLP only.
 The private MCP tools accept user-supplied text and do not access Gmail sessions.
 A per-user OAuth-protected ChatGPT integration remains a separate milestone.
-The test deployment uses temporary sessions and does not offer email sending.
+The Gmail test deployment uses temporary sessions; sending requires the separate approval flow described below.
 
 `npm test` builds the server and runs tests (Poppler/pdftotext must be installed).
 The Docker build installs Poppler and runs the tests before packaging the app.
@@ -132,3 +132,23 @@ The guest workspace remains usable even if the database is unavailable.
 Check readiness at `/health/account`; no account details are exposed there.
 Google OAuth app verification and live multi-user Gmail integration are still
 separate production milestones.
+
+## Approval-gated Gmail sending beta
+
+After read-only Gmail connection, choose Compose email, then Authorize email
+sending. The app requests the existing Gmail readonly and additional gmail.send
+scope. The callback must belong to the same Gmail session and mailbox. If the
+new permission is not granted or another account is chosen, the original
+read-only session remains. Google may require the send scope to be configured
+and the OAuth application verified before public availability.
+
+Compose a plain-text message to one recipient, review the exact From, To,
+Subject and Body, and confirm approval. The server uses only the reviewed,
+single-use draft, never replacement fields submitted at approval time. A draft
+expires within ten minutes and is discarded on cancellation/sign-out. The
+service rejects cross-origin requests and limits send attempts to three per
+Gmail mailbox per hour in memory. No retries are automatic: if Gmail does not
+confirm, check Sent in Gmail before attempting again. No attachment, bulk send,
+automated scheduler, MCP send tool, or account-wide automatic replies are
+implemented. No OAuth tokens or email content are saved in PostgreSQL. A
+service restart clears the short-lived Gmail sessions and beta counters.

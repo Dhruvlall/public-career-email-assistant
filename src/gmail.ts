@@ -2,6 +2,12 @@ import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extractAlert, extractPdf, extractSkills, htmlToText, PDF_MAX, rankJobs, RESUME_MAX, summarizeEmail } from "./career.js";
 
+import { buildRawMessage, isAddress, validateDraft, type MailDraft } from "./mail-send.js";
+
+const SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+const DRAFT_TTL = 10 * 60_000;
+const SEND_WINDOW = 60 * 60_000;
+const SEND_LIMIT = 3;
 const READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const STATE_TTL = 5 * 60_000;
 const SESSION_TTL = 55 * 60_000;
@@ -13,8 +19,9 @@ const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, c => 
 const secret = () => randomBytes(32).toString("base64url");
 
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
-type Pending = { state: string; verifier: string; expires: number };
-type Session = { token: string; email: string; expires: number; windowStart: number; requests: number };
+type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string };
+type ApprovedDraft = MailDraft & { id:string; expires:number };
+type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft };
 type GoogleHeader = { name?: string; value?: string };
 type GooglePart = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GooglePart[]; headers?: GoogleHeader[] };
 type GoogleMessage = { id?: string; snippet?: string; payload?: GooglePart };
@@ -123,14 +130,15 @@ async function resumeForm(req: IncomingMessage) {
   return { ...result, source:"Extracted PDF text (first 30 pages)" };
 }
 
-async function form(req: IncomingMessage) {
+async function form(req: IncomingMessage, maxBytes=2048) {
   if (!req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) throw new Error("Invalid form");
+  if(Number(req.headers["content-length"]??0)>maxBytes)throw new Error("Form too large");
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
-    if (size > 2048) throw new Error("Form too large");
+    if (size > maxBytes) throw new Error("Form too large");
     chunks.push(bytes);
   }
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
@@ -145,17 +153,26 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
   const enabled = Boolean(origin && config.clientId && config.clientSecret);
   const pending = new Map<string, Pending>();
   const sessions = new Map<string, Session>();
+  const sendQuota = new Map<string,{start:number;count:number}>();
   let matchingRequests = 0;
   function sweep() {
     const now = Date.now();
     for (const [key, value] of pending) if (value.expires <= now) pending.delete(key);
-    for (const [key, value] of sessions) if (value.expires <= now) sessions.delete(key);
+    for (const [key, value] of sessions) {
+      if (value.expires <= now) sessions.delete(key);
+      else if(value.draft && value.draft.expires<=now)delete value.draft;
+    }
+    for(const [key,q] of sendQuota)if(now-q.start>=SEND_WINDOW)sendQuota.delete(key);
   }
   const cleanup = setInterval(sweep, 60_000);
   cleanup.unref();
 
   const clearSession = (req: IncomingMessage, res: ServerResponse) => {
-    sessions.delete(cookie(req, "__Host-cea_session"));
+    const key=cookie(req, "__Host-cea_session");
+    sessions.delete(key);
+    pending.delete(cookie(req,"__Host-cea_state"));
+    setCookie(res,"__Host-cea_state","",0);
+    for(const [id,attempt] of pending)if(attempt.upgradeSessionId===key)pending.delete(id);
     setCookie(res, "__Host-cea_session", "", 0);
   };
 
@@ -165,8 +182,8 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     });
   }
 
-  const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of this test</button></form><small>Read-only access. This test cannot send, delete or modify messages.</small></section>`;
-  const login = () => `<section><h2>Connect your Gmail</h2><p>Read your own recent emails and LinkedIn job-alert emails. No mail is sent or modified. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
+  const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a><a class="button" href="/gmail/compose">Compose email</a><a href="/account">My account</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of Gmail</button></form><small>${session.canSend?"Read and send enabled. Each message requires a review and explicit approval.":"Read-only access. Sending requires separate permission."} Messages cannot be deleted or edited.</small></section>`;
+  const login = () => `<section><h2>Connect your Gmail</h2><p>Read your own recent emails and LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
 
   async function listing(res: ServerResponse, session: Session, query: string, title: string) {
     const params = new URLSearchParams({ maxResults: "10", q: query });
@@ -177,6 +194,12 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       (messages.length ? messages.map((item, i) => `<article><a class="message-title" href="/gmail/message/${encodeURIComponent(ids[i])}">${escape(header(item,"Subject") || "(No subject)")}</a><p><small>${escape(header(item,"From"))} · ${escape(header(item,"Date"))}</small></p><p>${escape((item.snippet ?? "").slice(0, 600))}</p></article>`).join("") : "<p>No matching messages.</p>"));
   }
 
+  const sendConsent=()=>`<section><h2>Enable email sending</h2><p>Continue with the same Google account to grant Gmail send permission. This never sends email by itself. Each message must be composed, reviewed and approved by you.</p><form method="post" action="/gmail/authorize-send"><button>Authorize email sending</button></form><p class="muted">You can remain read-only or revoke access in your Google account. <a href="/gmail">Back to inbox</a></p></section>`;
+  const composeForm=()=>`<section><h2>Compose email</h2><p>Write a single plain-text email. You will review the exact message before sending. Up to three send attempts per Gmail account per hour in this beta.</p><form method="post" action="/gmail/review"><label for="to">Recipient email</label><input type="email" id="to" name="to" maxlength="254" placeholder="name@example.com" required><label for="subject">Subject</label><input id="subject" name="subject" maxlength="200" required><label for="body">Message</label><textarea id="body" name="body" rows="10" maxlength="6000" required></textarea><button style="margin-top:14px">Review email</button></form><p class="muted">No attachments, bulk sending, or automated replies. A draft stays in this short-lived session for up to ten minutes and is not stored in the database.</p></section>`;
+  const reviewForm=(session:Session)=>{
+    const draft=session.draft!;
+    return `<section><h2>Review email before sending</h2><p><strong>From:</strong> ${escape(session.email)}</p><p><strong>To:</strong> ${escape(draft.to)}</p><p><strong>Subject:</strong> ${escape(draft.subject)}</p><pre>${escape(draft.body)}</pre><form method="post" action="/gmail/send"><input type="hidden" name="approval" value="${escape(draft.id)}"><label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> I have reviewed this email and approve sending it to the shown recipient.</label><button>Approve &amp; send email</button></form><form method="post" action="/gmail/cancel"><button class="secondary">Cancel draft</button></form></section>`;
+  };
   const matchForm = () => `<section><h2>Match a résumé to LinkedIn job alerts</h2><p>Compare the actual résumé text against up to ten recent job-alert emails. Upload a text-based PDF (up to 4 MB, first 30 pages) or paste résumé text instead. Scanned PDFs require OCR before upload.</p><form method="post" action="/gmail/match" enctype="multipart/form-data"><label for="pdf">Résumé PDF (optional)</label><input id="pdf" name="pdf" type="file" accept="application/pdf,.pdf"><label for="resume" style="margin-top:16px">Or paste résumé text (takes priority)</label><textarea id="resume" name="resume" rows="7" maxlength="50000" placeholder="Paste actual work experience, skills, projects, and education"></textarea><p class="muted">The résumé and email content are processed on this server for this request. No external AI service receives them. Results are evidence-based previews, not hiring predictions or verified live vacancies.</p><button>Match résumé</button></form></section>`;
   const bullets = (items:string[],empty:string) => items.length ? "<ul>"+items.map(item=>"<li>"+escape(item)+"</li>").join("")+"</ul>" : "<p class='muted'>"+escape(empty)+"</p>";
   const summaryBox = (text:string, subject:string, excerpt:boolean) => {
@@ -213,22 +236,25 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
 
   async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     const path = url.pathname;
-    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/disconnect", "/gmail/alerts", "/gmail/match"].includes(path) && !path.startsWith("/gmail/message/")) return false;
+    if (!["/auth/google", "/auth/google/callback", "/gmail", "/gmail/search", "/gmail/disconnect", "/gmail/alerts", "/gmail/match", "/gmail/compose", "/gmail/authorize-send", "/gmail/review", "/gmail/send", "/gmail/cancel"].includes(path) && !path.startsWith("/gmail/message/")) return false;
     sweep();
     if (!enabled) { page(res, 503, "<section><h2>Gmail configuration incomplete</h2><p>The server needs a valid Google OAuth client and HTTPS callback URL.</p></section>"); return true; }
     if (req.method === "POST" && req.headers.origin !== origin) {
       page(res, 403, "<p>Request rejected. Return to <a href='/gmail'>Gmail</a>.</p>"); return true;
     }
     try {
-      if (path === "/auth/google" && req.method === "POST") {
-        if (pending.size >= LIMIT || sessions.size >= LIMIT) { page(res, 503, "<p>Test capacity reached. Try again later.</p>"); return true; }
+      if ((path === "/auth/google" || path === "/gmail/authorize-send") && req.method === "POST") {
+        const upgrade=path==="/gmail/authorize-send";
+        const upgradeSessionId=upgrade?cookie(req,"__Host-cea_session"):undefined;
+        if(upgrade&&(!upgradeSessionId||!sessions.has(upgradeSessionId))){page(res,401,login());return true;}
+        if (pending.size >= LIMIT || (!upgrade&&sessions.size >= LIMIT)) { page(res, 503, "<p>Test capacity reached. Try again later.</p>"); return true; }
         pending.delete(cookie(req, "__Host-cea_state"));
         const key = secret(), state = secret(), verifier = secret();
-        pending.set(key, { state, verifier, expires: Date.now() + STATE_TTL });
+        pending.set(key, { state, verifier, expires: Date.now() + STATE_TTL, upgradeSessionId });
         setCookie(res, "__Host-cea_state", key, STATE_TTL / 1000);
         const params = new URLSearchParams({
           client_id: config.clientId, redirect_uri: config.redirectUri, response_type: "code",
-          scope: READ_SCOPE, access_type: "online", prompt: "select_account",
+          scope: upgrade?READ_SCOPE+" "+SEND_SCOPE:READ_SCOPE, access_type: "online", prompt: upgrade?"consent select_account":"select_account", include_granted_scopes:"false",
           state, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256"
         });
         redirect(res, "https://accounts.google.com/o/oauth2/v2/auth?" + params);
@@ -248,7 +274,11 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
           page(res, 400, "<p>Google authorization was not completed. <a href='/gmail'>Try again</a>.</p>");
           return true;
         }
-        if (sessions.size >= LIMIT) { page(res, 503, "<p>Test capacity reached. Try again later.</p>"); return true; }
+        const upgradeSession=attempt.upgradeSessionId?sessions.get(attempt.upgradeSessionId):undefined;
+        if(attempt.upgradeSessionId&&(!upgradeSession||cookie(req,"__Host-cea_session")!==attempt.upgradeSessionId)){
+          page(res,400,"<p>The original Gmail session has ended. <a href='/gmail'>Reconnect Gmail</a>.</p>");return true;
+        }
+        if (!upgradeSession && sessions.size >= LIMIT) { page(res, 503, "<p>Test capacity reached. Try again later.</p>"); return true; }
         const data = await json<GoogleToken>(fetcher, "https://oauth2.googleapis.com/token", {
           method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ code, client_id: config.clientId, client_secret: config.clientSecret, redirect_uri: config.redirectUri, grant_type: "authorization_code", code_verifier: attempt.verifier })
@@ -256,15 +286,24 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         if (!data.access_token || data.token_type?.toLowerCase() !== "bearer" || !data.scope?.split(/\s+/).includes(READ_SCOPE) || !Number.isFinite(data.expires_in) || Number(data.expires_in) <= 0) {
           throw new Error("Missing Gmail read authorization");
         }
-        const user: Session = { token: data.access_token, email: "", expires: Date.now() + Math.min(SESSION_TTL, Number(data.expires_in) * 1000), windowStart: Date.now(), requests: 0 };
+        const user: Session = { token: data.access_token, email: "", expires: Date.now() + Math.min(SESSION_TTL, Number(data.expires_in) * 1000), windowStart: Date.now(), requests: 0, canSend: Boolean(upgradeSession&&data.scope.split(/\s+/).includes(SEND_SCOPE)) };
         const profile = await gmail<{ emailAddress?: string }>(user, "profile");
-        if (!profile.emailAddress) throw new Error("Missing Gmail account");
+        if (!profile.emailAddress || !isAddress(profile.emailAddress)) throw new Error("Missing Gmail account");
         user.email = profile.emailAddress;
+        if(upgradeSession&&(!attempt.upgradeSessionId||sessions.get(attempt.upgradeSessionId)!==upgradeSession||upgradeSession.expires<=Date.now())){
+          page(res,400,"<p>The original Gmail session has ended. <a href='/gmail'>Reconnect Gmail</a>.</p>");return true;
+        }
+        if(upgradeSession && upgradeSession.email.toLowerCase()!==user.email.toLowerCase()){
+          page(res,403,"<p>The selected Google account differs from the connected inbox. No send permission was enabled. <a href='/gmail/compose'>Try again</a>.</p>");return true;
+        }
+        if(upgradeSession&&!user.canSend){
+          page(res,403,"<p>Gmail send permission was not granted. Your read-only connection remains active. <a href='/gmail/compose'>Try again</a>.</p>");return true;
+        }
         clearSession(req, res);
         const sessionId = secret();
         sessions.set(sessionId, user);
         setCookie(res, "__Host-cea_session", sessionId, Math.floor((user.expires - Date.now()) / 1000));
-        redirect(res, "/gmail");
+        redirect(res, upgradeSession?"/gmail/compose":"/gmail");
         return true;
       }
       if (path === "/gmail/disconnect" && req.method === "POST") {
@@ -278,7 +317,45 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       }
       if (Date.now() - session.windowStart > 60_000) { session.windowStart = Date.now(); session.requests = 0; }
       if (++session.requests > 12) { page(res, 429, "<p>Too many requests. Wait a minute and try again.</p>"); return true; }
-      if (path === "/gmail" && req.method === "GET") {
+      if(path==="/gmail/compose"&&req.method==="GET"){
+        page(res,200,nav(session)+(session.canSend?composeForm():sendConsent()));
+      }else if(path==="/gmail/review"&&req.method==="POST"){
+        if(!session.canSend){page(res,403,nav(session)+sendConsent());return true;}
+        let draft:MailDraft|null=null;
+        try{draft=validateDraft(await form(req,100000));}catch{}
+        if(!draft){page(res,400,nav(session)+"<p class='notice'>Enter one valid email address, a subject (up to 200 characters), and a message (up to 6,000 characters). No email was sent.</p>"+composeForm());return true;}
+        session.draft={...draft,id:secret(),expires:Date.now()+DRAFT_TTL};
+        page(res,200,nav(session)+reviewForm(session));
+      }else if(path==="/gmail/cancel"&&req.method==="POST"){
+        delete session.draft;redirect(res,"/gmail/compose");
+      }else if(path==="/gmail/send"&&req.method==="POST"){
+        if(!session.canSend){page(res,403,nav(session)+sendConsent());return true;}
+        let approval="",confirm="";
+        try{const data=await form(req);approval=data.get("approval")??"";confirm=data.get("confirm")??"";}catch{}
+        const draft=session.draft;
+        if(!draft||draft.id!==approval||draft.expires<=Date.now()||confirm!=="yes"||session.expires<=Date.now()||sessions.get(cookie(req,"__Host-cea_session"))!==session){
+          page(res,400,nav(session)+"<p>Review and approve a current draft before sending. No email was sent by this request.</p>"+composeForm());return true;
+        }
+        // Consume the one-time approval before the asynchronous call to prevent duplicate sends.
+        delete session.draft;
+        const key=createHash("sha256").update(session.email.toLowerCase()).digest("hex");
+        const q=sendQuota.get(key)??{start:Date.now(),count:0};
+        if(q.count>=SEND_LIMIT||(!sendQuota.has(key)&&sendQuota.size>=2000)){
+          page(res,429,nav(session)+"<p>Sending limit reached. Try again later; no email was sent.</p>");return true;
+        }
+        q.count++;sendQuota.set(key,q);
+        try{
+          const raw=buildRawMessage(session.email,draft);
+          const sent=await json<{id?:string}>(fetcher,"https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{
+            method:"POST",headers:{Authorization:"Bearer "+session.token,"Content-Type":"application/json"},body:JSON.stringify({raw})
+          });
+          if(!sent.id)throw new Error("Send not confirmed");
+          page(res,200,nav(session)+"<section><h2>Email sent</h2><p>Gmail confirmed the approved message was sent.</p><p><strong>To:</strong> "+escape(draft.to)+"</p><p><strong>Subject:</strong> "+escape(draft.subject)+"</p><a href='/gmail/compose'>Compose another email</a></section>");
+        }catch{
+          // A timeout may occur after Gmail accepted the message; never retry automatically.
+          page(res,502,nav(session)+"<section><h2>Sending was not confirmed</h2><p>Check Sent in Gmail before trying again. This service will not automatically retry.</p><a href='/gmail/compose'>Compose again</a></section>");
+        }
+      }else if (path === "/gmail" && req.method === "GET") {
         await listing(res, session, "in:inbox", "Recent inbox messages");
       } else if (path === "/gmail/alerts" && req.method === "GET") {
         await listing(res, session, "from:linkedin.com {subject:job subject:jobs subject:alert}", "LinkedIn job-alert emails");
@@ -296,7 +373,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const message = await gmail<GoogleMessage>(session, "messages/" + encodeURIComponent(id) + "?format=full");
         const text = plainText(message.payload) || htmlToText(htmlBody(message.payload));
         const readable = text || message.snippet || "";
-        page(res, 200, nav(session) + summaryBox(readable,header(message,"Subject"),!text) + `<article><h2>${escape(header(message,"Subject") || "(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${text ? "<h3>Email text (up to 24,000 characters)</h3>" : "<h3>Email preview (plain text unavailable)</h3>"}<pre>${escape(text || message.snippet || "No plain-text body available.")}</pre></article><p class="muted">Attachments and original HTML are not displayed. Local extractive summary is available; generative AI and email sending are not enabled in this test.</p>`);
+        page(res, 200, nav(session) + summaryBox(readable,header(message,"Subject"),!text) + `<article><h2>${escape(header(message,"Subject") || "(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${text ? "<h3>Email text (up to 24,000 characters)</h3>" : "<h3>Email preview (plain text unavailable)</h3>"}<pre>${escape(text || message.snippet || "No plain-text body available.")}</pre></article><p class="muted">Attachments and original HTML are not displayed. Local extractive summary is available; generative AI is not enabled in this test.</p>`);
       } else {
         page(res, 405, "<p>Method not allowed. <a href='/gmail'>Back</a>.</p>");
       }
@@ -307,5 +384,5 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     }
     return true;
   }
-  return { handle, clearSession, close: () => { clearInterval(cleanup); pending.clear(); sessions.clear(); } };
+  return { handle, clearSession, close: () => { clearInterval(cleanup); pending.clear(); sessions.clear(); sendQuota.clear(); } };
 }

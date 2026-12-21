@@ -90,7 +90,7 @@ test("OAuth state, PKCE, isolated inboxes, read-only routes and logout", async (
     const cross = await request("/gmail/message/alice",{headers:{cookie:bob}});
     assert.equal(cross.status,502);
     assert.doesNotMatch(await cross.text(),/alice private email/);
-    assert.equal((await request("/gmail/send",{method:"POST",headers:{origin,cookie:alice}})).status,404);
+    assert.equal((await request("/gmail/send",{method:"POST",headers:{origin,cookie:alice}})).status,403);
     assert.equal((await request("/gmail/disconnect",{method:"POST",headers:{origin:"https://wrong.test",cookie:alice}})).status,403);
     assert.equal((await request("/gmail/disconnect",{method:"POST",headers:{origin,cookie:alice}})).status,303);
     assert.equal((await request("/gmail/message/alice",{headers:{cookie:alice}})).status,401);
