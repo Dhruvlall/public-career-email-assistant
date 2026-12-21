@@ -15,6 +15,7 @@ type Account = { id:string; email:string; role:string; location:string };
 type Attempt = {state:string;nonce:string;verifier:string;expires:number};
 type AccountStore = {
   ready():Promise<void>;
+  ping():Promise<void>;
   login(identity:Identity,tokenHash:string,expires:Date):Promise<void>;
   find(tokenHash:string):Promise<Account|undefined>;
   save(tokenHash:string,role:string,location:string):Promise<boolean>;
@@ -44,6 +45,7 @@ export function createAccountStore(pool:Pool):AccountStore {
   })().catch(error=>{ initialized=undefined; throw error; });
   return {
     ready,
+    async ping(){await ready();await pool.query("SELECT 1");},
     async login(identity,tokenHash,expires){
       await ready();
       const client=await pool.connect();
@@ -90,7 +92,7 @@ function redirect(res:ServerResponse,target:string) {
   res.writeHead(303,{Location:target,"Cache-Control":"no-store","Referrer-Policy":"no-referrer"});res.end();
 }
 function page(res:ServerResponse,status:number,body:string) {
-  res.writeHead(status,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store, private","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"});
+  res.writeHead(status,{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store, private","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"});
   res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Your account · Career &amp; Email Assistant</title><style>*{box-sizing:border-box}body{margin:0;background:#f3f7f3;color:#152d31;font:16px/1.6 system-ui,sans-serif}header,main{max-width:760px;margin:auto;padding:20px}header{padding-top:28px}a{color:#176b59;font-weight:650}h1{font-size:2rem;letter-spacing:-.04em;line-height:1.2}h2{font-size:1.2rem;margin-top:0}section{background:white;border:1px solid #d9e3dd;border-radius:12px;padding:24px;margin:14px 0}input:not([type=checkbox]){font:inherit;width:100%;padding:10px;border:1px solid #b6c9bf;background:#fbfdfb;border-radius:8px}label{display:block;font-weight:600;margin:10px 0}button{font:inherit;font-weight:650;padding:10px 15px;background:#176b59;color:white;cursor:pointer;border:0;border-radius:7px;margin-top:8px}button.danger{background:#a52b2b}p{overflow-wrap:anywhere}small{color:#526866}code{overflow-wrap:anywhere}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #90cabb;outline-offset:2px}</style></head><body><header><a href="/">Career &amp; Email Assistant</a></header><main>${body}</main></body></html>`);
 }
 async function readForm(req:IncomingMessage){
@@ -122,7 +124,7 @@ export function createAccountsHandler(config:Config,store:AccountStore|undefined
     if(!callback&&!["/account","/account/signin","/account/preferences","/account/signout","/account/delete","/health/account"].includes(path))return false;
     if(path==="/health/account"){
       let status="disabled";
-      if(enabled){try{await store!.ready();status="ready";}catch{status="unavailable";}}
+      if(enabled){try{await store!.ping();status="ready";}catch{status="unavailable";}}
       res.writeHead(status==="ready"?200:503,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify({status}));return true;
     }
     if(!enabled){page(res,503,"<section><h1>Account registration is not available yet</h1><p>Continue using the guest tools.</p><p><a href='/'>Back to workspace</a></p></section>");return true;}
