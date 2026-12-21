@@ -7,10 +7,11 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "node dist/index.js",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/browser-qwen.ts src/qwen-worker.ts --bundle --format=esm --platform=browser --outdir=dist --minify",
     "test": "npm run build && node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@mlc-ai/web-llm": "0.2.89",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "google-auth-library": "^11.4.1",
     "pg": "^8.23.1",
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "@types/pg": "^8.23.1",
+    "esbuild": "0.25.12",
     "pg-mem": "^3.0.14",
     "tsx": "^4.19.0",
     "typescript": "^5.8.3"
