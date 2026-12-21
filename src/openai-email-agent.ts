@@ -5,10 +5,10 @@ export class EmailModelError extends Error {
 }
 async function modelFailure(response:Response):Promise<EmailModelError>{
   let code="";
-  try{const data=await response.json() as {error?:{code?:string;type?:string}};code=data.error?.code??data.error?.type??"";}catch{}
+  try{const data=await response.json() as {error?:{code?:string;type?:string}};code=data.error?.code||data.error?.type||"";}catch{}
   if(response.status===401)return new EmailModelError("auth","OpenAI rejected the API key. Ask the project administrator to check the replacement key in Railway.");
   if(response.status===403||response.status===404)return new EmailModelError("model_access","OpenAI denied access to the configured model. Ask the administrator to verify model access and OPENAI_MODEL.");
-  if(response.status===429&&["insufficient_quota","billing_hard_limit_reached"].includes(code))return new EmailModelError("quota","OpenAI API quota is unavailable. Ask the project administrator to check API usage limits and account status.");
+  if(response.status===429&&["insufficient_quota","billing_hard_limit_reached","billing_not_active","quota_exceeded"].includes(code))return new EmailModelError("quota","OpenAI API quota is unavailable. Ask the project administrator to check API usage limits and account status.");
   if(response.status===429)return new EmailModelError("rate_limit","OpenAI is rate limiting requests. Wait briefly and try again; if this persists, ask the administrator to check API limits.");
   if(response.status===400)return new EmailModelError("bad_request","OpenAI rejected the model request. Check that the configured model supports the Responses API and structured output.");
   return new EmailModelError("provider_error","OpenAI is temporarily unavailable. Try again shortly.");
@@ -25,7 +25,7 @@ export function createEmailModel(apiKey=process.env.OPENAI_API_KEY??"",model=pro
     let response:Response;
     try{response=await fetcher("https://api.openai.com/v1/responses",{
       method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(25000),
-      body:JSON.stringify({model,store:false,instructions,input:JSON.stringify(input),max_output_tokens:4000,text:{format:{type:"json_schema",name,strict:true,schema}}})
+      body:JSON.stringify({model,store:false,instructions,input:JSON.stringify(input),max_output_tokens:name==="mail_search"?400:2200,text:{format:{type:"json_schema",name,strict:true,schema}}})
     });}catch{throw new EmailModelError("network","Could not reach OpenAI or the request timed out. Try again shortly.");}
     if(!response.ok)throw await modelFailure(response);
     const data=await response.json() as {status?:string;output?:{content?:{type?:string;text?:string}[]}[]};
