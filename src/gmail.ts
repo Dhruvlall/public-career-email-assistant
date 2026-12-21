@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { extractAlert, extractPdf, extractSkills, htmlToText, PDF_MAX, rankJobs, RESUME_MAX, summarizeEmail } from "./career.js";
+import { extractAlert, extractResumeDocument, extractSkills, htmlToText, PDF_MAX, rankJobs, RESUME_MAX, summarizeEmail } from "./career.js";
 
 import { buildRawMessage, isAddress, validateDraft, type MailDraft } from "./mail-send.js";
 
@@ -125,9 +125,9 @@ async function resumeForm(req: IncomingMessage) {
     if (normalized.length < 30) throw new Error("Add at least 30 characters of résumé text");
     return { text: normalized, limited:false, source:"Pasted résumé text" };
   }
-  if (!pdf || typeof pdf === "string" || !pdf.size || pdf.size > PDF_MAX) throw new Error("Provide a text PDF of up to 4 MB or paste résumé text");
-  const result = await extractPdf(new Uint8Array(await pdf.arrayBuffer()));
-  return { ...result, source:"Extracted PDF text (first 30 pages)" };
+  if (!pdf || typeof pdf === "string" || !pdf.size || pdf.size > PDF_MAX) throw new Error("Provide a PDF, DOCX or TXT file of up to 4 MB or paste résumé text");
+  const result = await extractResumeDocument(new Uint8Array(await pdf.arrayBuffer()),pdf.name);
+  return { ...result, source:"Extracted résumé document text" };
 }
 
 async function form(req: IncomingMessage, maxBytes=2048) {
@@ -160,6 +160,21 @@ export function normalizeMailQuery(input:string):string {
   }
   const subject=query.match(/^(?:about|regarding|with subject|subject)\s+(.+)$/i);
   return subject?subject[1].trim():query;
+}
+
+/** Translate common summary requests into Gmail search filters. Raw Gmail queries still work. */
+export function summaryMailQuery(input:string):string {
+  let query=input.trim().replace(/^(?:please\s+|can you\s+|could you\s+)*/i,"").replace(/^summari[sz]e\s+/i,"").replace(/[?]$/,"").trim();
+  query=query.replace(/^(?:(?:all|the|my|any|an?|most recent|latest|recent)\s+)+/i,"");
+  const unread=/^unread\s+/i.test(query);
+  if(unread)query=query.replace(/^unread\s+/i,"");
+  query=query.replace(/^(?:e-?mails?|messages?)\b\s*/i,"").replace(/^i received\s*/i,"").trim();
+  let date="";
+  if(/\btoday$/i.test(query)){date="newer_than:1d";query=query.replace(/\btoday$/i,"").trim();}
+  else if(/\blast week$/i.test(query)){date="newer_than:7d";query=query.replace(/\blast week$/i,"").trim();}
+  else if(/\byesterday$/i.test(query)){date="newer_than:2d older_than:1d";query=query.replace(/\byesterday$/i,"").trim();}
+  const filter=query?normalizeMailQuery("summarize email "+query):"";
+  return [unread?"is:unread":"",filter,date].filter(Boolean).join(" ")||"in:anywhere";
 }
 
 export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch) {
@@ -203,7 +218,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
   const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a><a class="button" href="/gmail/compose">Compose email</a><a href="/account">My account</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of Gmail</button></form><small>${session.canSend?"Read and send enabled. Each message requires a review and explicit approval.":"Read-only access. Sending requires separate permission."} Messages cannot be deleted or edited.</small></section>`;
   const login = () => `<section><h2>Connect your Gmail</h2><p>Search your own mailbox by sender, subject, date or keyword, and open any matching email for its summary. Also read existing LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. See the <a href="/privacy">privacy notice</a> before connecting. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
 
-  const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button>Find emails</button></form><small>Choose the matching email to read its summary. Only your connected mailbox is searched.</small></section>`;
+  const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button name="action" value="summary">Ask for summaries</button> <button class="secondary" name="action" value="search">Find emails</button></form><small>Use Ask for summaries of up to ten matching emails or Find emails to browse results. Only your connected mailbox is searched.</small></section>`;
   async function listing(res: ServerResponse, session: Session, query: string, title: string, pageToken="",displayQuery="") {
     const params = new URLSearchParams({ maxResults: "10", q: query });
     if(pageToken)params.set("pageToken",pageToken);
@@ -223,12 +238,26 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     const draft=session.draft!;
     return `<section><h2>Review email before sending</h2><p><strong>From:</strong> ${escape(session.email)}</p><p><strong>To:</strong> ${escape(draft.to)}</p><p><strong>Subject:</strong> ${escape(draft.subject)}</p><pre>${escape(draft.body)}</pre><form method="post" action="/gmail/send"><input type="hidden" name="approval" value="${escape(draft.id)}"><label><input style="width:auto" type="checkbox" name="confirm" value="yes" required> I have reviewed this email and approve sending it to the shown recipient.</label><button>Approve &amp; send email</button></form><form method="post" action="/gmail/cancel"><button class="secondary">Cancel draft</button></form></section>`;
   };
-  const matchForm = () => `<section><h2>Match a résumé to LinkedIn job alerts</h2><p>Compare the actual résumé text against up to ten recent job-alert emails. Upload a text-based PDF (up to 4 MB, first 30 pages) or paste résumé text instead. Scanned PDFs require OCR before upload.</p><form method="post" action="/gmail/match" enctype="multipart/form-data"><label for="pdf">Résumé PDF (optional)</label><input id="pdf" name="pdf" type="file" accept="application/pdf,.pdf"><label for="resume" style="margin-top:16px">Or paste résumé text (takes priority)</label><textarea id="resume" name="resume" rows="7" maxlength="50000" placeholder="Paste actual work experience, skills, projects, and education"></textarea><p class="muted">The résumé and email content are processed on this server for this request. No external AI service receives them. Results are evidence-based previews, not hiring predictions or verified live vacancies.</p><button>Match résumé</button></form></section>`;
+  const matchForm = () => `<section><h2>Match a résumé to LinkedIn job alerts</h2><p>Compare the actual résumé text against up to ten recent job-alert emails. Upload a text-based PDF, DOCX or TXT (up to 4 MB; PDF first 30 pages) or paste résumé text instead. Scanned PDFs require OCR before upload.</p><form method="post" action="/gmail/match" enctype="multipart/form-data"><label for="pdf">Résumé document (optional)</label><input id="pdf" name="pdf" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"><label for="resume" style="margin-top:16px">Or paste résumé text (takes priority)</label><textarea id="resume" name="resume" rows="7" maxlength="50000" placeholder="Paste actual work experience, skills, projects, and education"></textarea><p class="muted">The résumé and email content are processed on this server for this request. No external AI service receives them. Results are evidence-based previews, not hiring predictions or verified live vacancies.</p><button>Match résumé</button></form></section>`;
   const bullets = (items:string[],empty:string) => items.length ? "<ul>"+items.map(item=>"<li>"+escape(item)+"</li>").join("")+"</ul>" : "<p class='muted'>"+escape(empty)+"</p>";
   const summaryBox = (text:string, subject:string, excerpt:boolean) => {
     const summary=summarizeEmail(text,subject);
     return `<section><h2>Email summary · local NLP</h2>${excerpt?"<p class='notice'>Only a short email preview was available. The summary is incomplete.</p>":""}<h3>Key points</h3>${bullets(summary.bullets,"Not enough readable text.")}<h3>Possible actions mentioned</h3>${bullets(summary.actionLines,"No explicit action detected.")}<h3>Dates and times mentioned</h3>${bullets(summary.dateLines,"No explicit date or time detected.")}<small>${escape(summary.note)}</small></section>`;
   };
+
+  async function summarizeMatches(res:ServerResponse,session:Session,request:string){
+    const query=summaryMailQuery(request);
+    const result=await gmail<{messages?:{id?:string}[];nextPageToken?:string}>(session,"messages?"+new URLSearchParams({maxResults:"10",q:query}));
+    const ids=(result.messages??[]).map(x=>x.id??"").filter(x=>ID.test(x)).slice(0,10);
+    const messages=await Promise.allSettled(ids.map(id=>gmail<GoogleMessage>(session,"messages/"+encodeURIComponent(id)+"?format=full")));
+    const cards=messages.map((record,i)=>{
+      if(record.status!=="fulfilled")return "<p class='notice'>A matching email could not be loaded.</p>";
+      const message=record.value;
+      const body=plainText(message.payload)||htmlToText(htmlBody(message.payload));
+      return `<article><h2>${escape(header(message,"Subject")||"(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${summaryBox(body||message.snippet||"",header(message,"Subject"),!body)}<a href="/gmail/message/${encodeURIComponent(ids[i])}">Read source email</a></article>`;
+    }).join("");
+    page(res,200,nav(session)+searchForm(request)+`<section><h2>Summary results</h2><p>${escape(request)}</p><p class="muted">Search: ${escape(query)} · Up to 10 matching messages. Today, yesterday and last week use rolling time windows. Summaries use original text, not generative AI.</p>${result.nextPageToken?"<p>More messages match. Use Find emails or narrow your request to see other results.</p>":""}</section>`+(cards||"<p>No matching emails. Try another sender, subject or date range.</p>"));
+  }
 
   async function matchResume(req:IncomingMessage,res:ServerResponse,session:Session) {
     if(matchingRequests>=3){page(res,503,nav(session)+"<p>Matching is busy. Try again shortly.</p>");return;}
@@ -391,7 +420,8 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const query = fields.get("q")?.trim() ?? "";
         const pageToken=fields.get("pageToken")??"";
         if (!query || query.length > 200 || !validPageToken(pageToken)) { page(res, 400, "<p>Enter a search of 1–200 characters. <a href='/gmail'>Back</a>.</p>"); return true; }
-        await listing(res, session, normalizeMailQuery(query), "Matching emails", pageToken, query);
+        if(fields.get("action")==="summary")await summarizeMatches(res,session,query);
+        else await listing(res, session, normalizeMailQuery(query), "Matching emails", pageToken, query);
       } else if (path.startsWith("/gmail/message/") && req.method === "GET") {
         const id = path.slice("/gmail/message/".length);
         if (!ID.test(id)) { page(res, 400, "<p>Invalid message ID.</p>"); return true; }
