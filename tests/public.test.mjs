@@ -5,7 +5,7 @@ import {createGuestApi} from "../dist/guest-api.js";
 import {handlePublic,verifiedHomepage} from "../dist/public-page.js";
 import {matchJob,summarizeEmail} from "../dist/analysis.js";
 
-test("guest workspace is public and assets are explicit, with explicit PDF-only extraction",async()=>{
+test("guest workspace is public with explicit assets and authorized Gmail chat",async()=>{
   const server=createServer((req,res)=>{
     if(!handlePublic(req,res,new URL(req.url,"http://localhost").pathname)){res.statusCode=404;res.end();}
   });
@@ -15,7 +15,7 @@ test("guest workspace is public and assets are explicit, with explicit PDF-only 
     const response=await fetch(base+"/");
     assert.equal(response.status,200);
     assert.match(response.headers.get("content-security-policy"),/connect-src 'self'/);
-    assert.match(response.headers.get("content-security-policy"),/form-action 'none'/);
+    assert.match(response.headers.get("content-security-policy"),/form-action 'self' https:\/\/accounts\.google\.com;/);
     assert.equal(response.headers.get("set-cookie"),null);
     const page=await response.text();
     for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume"])assert.match(page,new RegExp('id="'+id+'"'));
@@ -44,7 +44,12 @@ test("guest workspace is public and assets are explicit, with explicit PDF-only 
     assert.doesNotMatch(code,/\b(localStorage|sessionStorage|XMLHttpRequest)\b/);
     assert.match(code,/fetch\("\/api\/resume-text"/);
     assert.equal((code.match(/\bfetch\(/g)||[]).length,1);
-    assert.match(page,/Open AI Email Agent/);
+    assert.match(page,/id="chat-thread"/);
+    assert.match(page,/id="chat-input"/);
+    assert.doesNotMatch(page,/id="email"/);
+    const chat=await fetch(base+"/assets/inline-email-chat.js");
+    assert.equal(chat.status,200);
+    assert.match(await chat.text(),/\/gmail\/chat-start/);
     const module=await (await fetch(base+"/assets/analysis.js")).text();
     assert.doesNotMatch(module,/node:child_process/);
     assert.equal((await fetch(base+"/assets/gmail.js")).status,404);
