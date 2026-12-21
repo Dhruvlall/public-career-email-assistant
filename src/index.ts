@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 import { createGmailHandler } from "./gmail.js";
 import { handlePublic } from "./public-page.js";
+import {createGuestApi} from "./guest-api.js";
 import { createAccountsHandler, makeAccountStore } from "./accounts.js";
 import { matchJob, summarizeEmail } from "./career.js";
 
@@ -120,6 +121,9 @@ const googleConfig={
   clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
   redirectUri: process.env.GOOGLE_REDIRECT_URI ?? ""
 };
+let publicOrigin="";
+try {const u=new URL(googleConfig.redirectUri);if(u.protocol==="https:")publicOrigin=u.origin;}catch{}
+const guestApi=createGuestApi(publicOrigin);
 const gmailHandler = createGmailHandler(googleConfig);
 const accountsHandler = createAccountsHandler(googleConfig, process.env.DATABASE_URL?makeAccountStore(process.env.DATABASE_URL):undefined, gmailHandler.clearSession);
 
@@ -135,6 +139,7 @@ const httpServer = createServer(async (req, res) => {
   }
 
   if (handlePublic(req, res, pathname)) return;
+  if (await guestApi(req,res,pathname)) return;
 
   // Account sign-in shares the registered callback, with a separate state namespace.
   if (await accountsHandler.handle(req, res, requestUrl)) return;

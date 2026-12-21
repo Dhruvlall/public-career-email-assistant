@@ -39,10 +39,48 @@ for(const [idx,name] of names.entries()) {
   });
   element(name+"-form").addEventListener("reset",()=>clear(name+"-result"));
 }
+let uploadRevision=0;
+const uploadStatus=element("upload-status");
+const uploadButton=element<HTMLButtonElement>("load-resume");
+const fileInput=element<HTMLInputElement>("resume-file");
+element("match-form").addEventListener("reset",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;});
+fileInput.addEventListener("change",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;});
+uploadButton.addEventListener("click",async()=>{
+  const file=fileInput.files?.[0];
+  if(!file||!file.size||file.size>4*1024*1024){uploadStatus.textContent="Choose a PDF or TXT file up to 4 MB.";return;}
+  const current=++uploadRevision;uploadButton.disabled=true;uploadStatus.textContent="Extracting text…";
+  try{
+    let text:string,limited=false;
+    if(file.name.toLowerCase().endsWith(".txt")){text=await file.text();limited=text.length>50000;text=text.slice(0,50000);}
+    else if(file.name.toLowerCase().endsWith(".pdf")){
+      const response=await fetch("/api/resume-text",{method:"POST",headers:{"Content-Type":"application/pdf"},body:file,credentials:"omit",signal:AbortSignal.timeout(30000)});
+      const data=await response.json();
+      if(!response.ok||typeof data.text!=="string")throw new Error(typeof data.error==="string"?data.error:"PDF extraction failed");
+      text=data.text;limited=Boolean(data.limited);
+    }else throw new Error("Supported formats are PDF and TXT. Export other documents to PDF or paste their text.");
+    if(text.trim().length<30)throw new Error("No readable résumé text. Try a text-based PDF or paste the text.");
+    if(current!==uploadRevision)return;
+    element<HTMLTextAreaElement>("resume").value=text.trim();clear("match-result");
+    uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Text extracted. Review it below.";
+  }catch(error){if(current===uploadRevision)uploadStatus.textContent=error instanceof Error?error.message:"Document extraction failed.";}
+  finally{if(current===uploadRevision)uploadButton.disabled=false;}
+});
+type Match=ReturnType<typeof matchJob>;
+function renderMatch(out:HTMLElement,j:Match){
+  const card=document.createElement("article");out.append(card);add(card,"h3",j.title);
+  add(card,"p",j.classification);
+  add(card,"p","Named skill overlap: "+(j.skillOverlap===null?"Not enough information":j.skillOverlap+"% of recognized job skills"));
+  add(card,"p","Matching skills: "+(j.matches.join(", ")||"None detected"));
+  add(card,"p","Skills not detected in résumé: "+(j.missing.join(", ")||"None detected"));
+  add(card,"p","Experience: "+(j.candidateExperience||"Not explicitly stated")+" / job: "+(j.requiredExperience||"Not explicitly stated"));
+  add(card,"p",j.experienceComparison);
+  add(card,"p","Company: "+(j.company||"Not stated")+" · Location: "+(j.location||"Not stated")+" · Pay: "+(j.salary||"Not stated"));
+}
+
 element("match-form").addEventListener("submit",e=>{
   e.preventDefault();
   const out=result("match-result");
-  const resume=value("resume"), raw=value("jobs");
+  const resume=value("resume"),raw=value("jobs");
   const jobs=raw.split(/^\s*---\s*$/m).map(x=>x.trim()).filter(Boolean);
   if(resume.length<30||resume.length>50000||raw.length>50000||!jobs.length||jobs.length>20||jobs.some(j=>j.length<20||j.length>15000)){
     add(out,"p","Use a résumé of 30–50,000 characters and 1–20 job descriptions of 20–15,000 characters each.");return;
@@ -53,16 +91,7 @@ element("match-form").addEventListener("submit",e=>{
   }).sort((a,b)=>b.score-a.score);
   add(out,"h2","Job matches");
   add(out,"p","Ranked by visible skill, role-title and stated experience overlap. Not a hiring prediction.");
-  for(const j of matches){
-    const card=document.createElement("article");out.append(card);add(card,"h3",j.title);
-    add(card,"p",j.classification);
-    add(card,"p","Named skill overlap: "+(j.skillOverlap===null?"Not enough information":j.skillOverlap+"% of recognized job skills"));
-    add(card,"p","Matching skills: "+(j.matches.join(", ")||"None detected"));
-    add(card,"p","Skills not detected in résumé: "+(j.missing.join(", ")||"None detected"));
-    add(card,"p","Experience: "+(j.candidateExperience||"Not explicitly stated")+" / job: "+(j.requiredExperience||"Not explicitly stated"));
-    add(card,"p",j.experienceComparison);
-    add(card,"p","Company: "+(j.company||"Not stated")+" · Location: "+(j.location||"Not stated")+" · Pay: "+(j.salary||"Not stated"));
-  }
+  for(const j of matches)renderMatch(out,j);
 });
 element("summary-form").addEventListener("submit",e=>{
   e.preventDefault();const out=result("summary-result"), text=value("email");

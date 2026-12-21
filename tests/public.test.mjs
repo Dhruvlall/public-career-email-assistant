@@ -1,10 +1,11 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
+import {createGuestApi} from "../dist/guest-api.js";
 import {handlePublic,verifiedHomepage} from "../dist/public-page.js";
 import {matchJob,summarizeEmail} from "../dist/analysis.js";
 
-test("guest workspace is public and assets are explicit, without data-submission routes",async()=>{
+test("guest workspace is public and assets are explicit, with explicit PDF-only extraction",async()=>{
   const server=createServer((req,res)=>{
     if(!handlePublic(req,res,new URL(req.url,"http://localhost").pathname)){res.statusCode=404;res.end();}
   });
@@ -13,11 +14,11 @@ test("guest workspace is public and assets are explicit, without data-submission
   try {
     const response=await fetch(base+"/");
     assert.equal(response.status,200);
-    assert.match(response.headers.get("content-security-policy"),/connect-src 'none'/);
+    assert.match(response.headers.get("content-security-policy"),/connect-src 'self'/);
     assert.match(response.headers.get("content-security-policy"),/form-action 'none'/);
     assert.equal(response.headers.get("set-cookie"),null);
     const page=await response.text();
-    for(const id of ["match-form","summary-form","draft-form"])assert.match(page,new RegExp('id="'+id+'"'));
+    for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume"])assert.match(page,new RegExp('id="'+id+'"'));
     assert.match(page,/href="\/gmail"/);
     assert.match(page,/href="\/privacy"/);
     assert.match(page,/href="\/terms"/);
@@ -40,7 +41,10 @@ test("guest workspace is public and assets are explicit, without data-submission
     assert.match(script.headers.get("content-type"),/javascript/);
     const code=await script.text();
     assert.match(code,/\.textContent/);
-    assert.doesNotMatch(code,/\b(fetch|localStorage|sessionStorage|XMLHttpRequest)\b/);
+    assert.doesNotMatch(code,/\b(localStorage|sessionStorage|XMLHttpRequest)\b/);
+    assert.match(code,/fetch\("\/api\/resume-text"/);
+    assert.equal((code.match(/\bfetch\(/g)||[]).length,1);
+    assert.match(page,/Search &amp; summarize Gmail/);
     const module=await (await fetch(base+"/assets/analysis.js")).text();
     assert.doesNotMatch(module,/node:child_process/);
     assert.equal((await fetch(base+"/assets/gmail.js")).status,404);
@@ -63,4 +67,43 @@ test("Google Search Console ownership tag is inserted only for a valid public to
   assert.ok(result.indexOf("google-site-verification")<result.indexOf("<body>"));
   assert.doesNotMatch(verifiedHomepage('invalid"><script>alert(1)</script>'),/google-site-verification/);
   assert.doesNotMatch(verifiedHomepage(""),/google-site-verification/);
+});
+
+function makePdf(text) {
+  // A synthetic, text-only PDF with valid cross-reference offsets.
+  const stream="BT /F1 12 Tf 72 700 Td ("+text.replace(/[\\()]/g,"\\$&")+") Tj ET";
+  const objects=[
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length "+Buffer.byteLength(stream)+" >>\nstream\n"+stream+"\nendstream"
+  ];
+  let pdf="%PDF-1.4\n";const offsets=[0];
+  for(let i=0;i<objects.length;i++){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+" 0 obj\n"+objects[i]+"\nendobj\n";}
+  const start=Buffer.byteLength(pdf);
+  pdf+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(x=>String(x).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+start+"\n%%EOF\n";
+  return Buffer.from(pdf);
+}
+test("guest PDF extraction accepts actual PDF bytes with same-origin POST only", async()=>{
+  const origin="https://example.test";
+  const handler=createGuestApi(origin);
+  const server=createServer(async(req,res)=>{
+    if(!await handler(req,res,new URL(req.url,origin).pathname)){res.statusCode=404;res.end();}
+  });
+  await new Promise(r=>server.listen(0,"127.0.0.1",r));
+  const route="http://127.0.0.1:"+server.address().port+"/api/resume-text";
+  const doc=makePdf("Senior analyst with 25 years of experience in Python SQL and Azure.");
+  try{
+    assert.equal((await fetch(route)).status,405);
+    assert.equal((await fetch(route,{method:"POST",headers:{"Content-Type":"application/pdf",origin:"https://other.test"},body:doc})).status,403);
+    assert.equal((await fetch(route,{method:"POST",headers:{origin,"Content-Type":"text/plain"},body:"not a pdf"})).status,415);
+    const response=await fetch(route,{method:"POST",headers:{origin,"Content-Type":"application/pdf"},body:doc});
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("cache-control"),"no-store");
+    assert.equal(response.headers.get("set-cookie"),null);
+    const parsed=await response.json();assert.match(parsed.text,/25 years of experience in Python SQL and Azure/);
+    assert.equal(parsed.limited,false);
+    assert.equal((await fetch(route,{method:"POST",headers:{origin,"Content-Type":"application/pdf"},body:"invalid PDF"})).status,400);
+  }finally{await new Promise(r=>server.close(r));}
 });

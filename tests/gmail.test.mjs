@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
-import { createGmailHandler } from "../dist/gmail.js";
+import { createGmailHandler, normalizeMailQuery } from "../dist/gmail.js";
 
 const origin = "https://example.test";
 const scope = "https://www.googleapis.com/auth/gmail.readonly";
@@ -22,9 +22,9 @@ const fakeFetch = async (input, init) => {
   const auth = init.headers.Authorization;
   assert.ok(auth === "Bearer token-alice" || auth === "Bearer token-bob");
   const who = auth.endsWith("alice") ? "alice" : "bob";
-  seen.push({who, path:u.pathname});
+  seen.push({who, path:u.pathname, query:u.searchParams.get("q"), pageToken:u.searchParams.get("pageToken")});
   if (u.pathname.endsWith("/profile")) return Response.json({emailAddress: who+"@example.test"});
-  if (u.pathname.endsWith("/messages")) return Response.json({messages:[{id:who}]});
+  if (u.pathname.endsWith("/messages")) return Response.json({messages:[{id:who}],nextPageToken:u.searchParams.has("pageToken")?undefined:"test-pagination-token"});
   if (!u.pathname.endsWith("/messages/"+who)) return new Response("not found", {status:404});
   return Response.json({id:who, snippet:"<script>no</script>", payload:{mimeType:"text/plain",body:{data:Buffer.from(who+" private email").toString("base64url")},headers:[{name:"Subject",value:who+" subject <img>"}]}});
 };
@@ -70,6 +70,17 @@ test("OAuth state, PKCE, isolated inboxes, read-only routes and logout", async (
     assert.doesNotMatch(alicePage,/bob@example.test/);
     assert.match(alicePage,/&lt;img&gt;/);
     assert.doesNotMatch(alicePage,/<script>/);
+    const search=await request("/gmail/search",{method:"POST",headers:{origin,cookie:alice},body:new URLSearchParams({q:"Summarize the email from recruiter@example.test about interview"})});
+    assert.equal(search.status,200);
+    const results=await search.text();
+    assert.match(results,/Summarize this email/);
+    assert.match(results,/More matching emails/);
+    assert.ok(seen.some(x=>x.who==="alice"&&x.query==="from:recruiter@example.test interview"));
+    const next=await request("/gmail/search",{method:"POST",headers:{origin,cookie:alice},body:new URLSearchParams({q:"Summarize the email from recruiter@example.test about interview",pageToken:"test-pagination-token"})});
+    assert.equal(next.status,200);
+    assert.ok(seen.some(x=>x.who==="alice"&&x.query==="from:recruiter@example.test interview"&&x.pageToken==="test-pagination-token"));
+    assert.doesNotMatch(await next.text(),/More matching emails/);
+    assert.equal((await request("/gmail/search",{method:"POST",headers:{origin,cookie:alice},body:new URLSearchParams({q:"interview",pageToken:"bad token"})})).status,400);
     const bobPage=await (await request("/gmail/alerts",{headers:{cookie:bob}})).text();
     assert.match(bobPage,/bob@example.test/);
     assert.doesNotMatch(bobPage,/alice@example.test/);
@@ -96,4 +107,11 @@ test("OAuth state, PKCE, isolated inboxes, read-only routes and logout", async (
     assert.equal((await request("/gmail/message/alice",{headers:{cookie:alice}})).status,401);
     assert.equal((await request("/gmail/message/bob",{headers:{cookie:bob}})).status,200);
   } finally {handler.close();await new Promise(r=>server.close(r));}
+});
+
+test("summary search understands common requests and preserves native Gmail queries",()=>{
+  assert.equal(normalizeMailQuery("Summarize the email from recruiter@example.com about interview"),"from:recruiter@example.com interview");
+  assert.equal(normalizeMailQuery("Summarise my latest email from Jane Doe"),'from:"Jane Doe"');
+  assert.equal(normalizeMailQuery("Summarize email about interview"),"interview");
+  assert.equal(normalizeMailQuery("subject:meeting after:2026/12/01"),"subject:meeting after:2026/12/01");
 });

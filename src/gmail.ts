@@ -144,6 +144,24 @@ async function form(req: IncomingMessage, maxBytes=2048) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
 }
 
+// Recognize a small set of natural-language summary requests; preserve raw Gmail operators.
+export function normalizeMailQuery(input:string):string {
+  const text=input.trim();
+  const match=text.match(/^(?:please\s+)?summari[sz]e\s+(?:(?:the|my|an?|any)\s+)?(?:(?:latest|most recent|recent)\s+)?(?:e-?mails?|messages?)\b\s*(.*)$/i);
+  if(!match)return text;
+  let query=match[1].trim().replace(/[?]$/,"").trim();
+  if(!query)return "in:anywhere";
+  const from=query.match(/^from\s+(.+?)(?:\s+(?:about|regarding|with subject)\s+(.+))?$/i);
+  if(from){
+    const sender=from[1].trim();
+    if(/^[^\s"{}:]+@[^\s"{}:]+$/.test(sender))return "from:"+sender+(from[2]?" "+from[2]:"");
+    // A display-name search uses Gmail's quoted from filter.
+    if(!/["{}:]/.test(sender))return 'from:"'+sender+'"'+(from[2]?" "+from[2]:"");
+  }
+  const subject=query.match(/^(?:about|regarding|with subject|subject)\s+(.+)$/i);
+  return subject?subject[1].trim():query;
+}
+
 export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch) {
   let origin = "";
   try {
@@ -183,16 +201,21 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
   }
 
   const nav = (session: Session) => `<section><small>Connected as</small><p><strong>${escape(session.email)}</strong></p><div class="nav"><a class="button" href="/gmail">Inbox</a><a class="button" href="/gmail/alerts">LinkedIn job alerts</a><a class="button" href="/gmail/match">Match résumé</a><a class="button" href="/gmail/compose">Compose email</a><a href="/account">My account</a></div><form method="post" action="/gmail/disconnect"><button class="secondary">Sign out of Gmail</button></form><small>${session.canSend?"Read and send enabled. Each message requires a review and explicit approval.":"Read-only access. Sending requires separate permission."} Messages cannot be deleted or edited.</small></section>`;
-  const login = () => `<section><h2>Connect your Gmail</h2><p>Read your own recent emails and LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. See the <a href="/privacy">privacy notice</a> before connecting. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
+  const login = () => `<section><h2>Connect your Gmail</h2><p>Search your own mailbox by sender, subject, date or keyword, and open any matching email for its summary. Also read existing LinkedIn job-alert emails. Sending requires a separate consent step and message approval. Gmail access expires within an hour; sign in again after a restart or expiration.</p><form method="post" action="/auth/google"><button>Connect Gmail</button></form><p class="muted">This is a limited test, not a public ChatGPT app. Access is kept in memory and emails are retrieved only when requested. See the <a href="/privacy">privacy notice</a> before connecting. <a href="https://myaccount.google.com/connections" rel="noreferrer">Manage Google account permissions</a>.</p></section>`;
 
-  async function listing(res: ServerResponse, session: Session, query: string, title: string) {
+  const searchForm = (query="") => `<section><h2>Find and summarize any email</h2><p>Search your mailbox (including archived and sent mail) by sender, subject, date, or keyword. Enter a request like “Summarize the email from recruiter@example.com about interview” or use Gmail search operators such as <code>from:</code>, <code>subject:</code>, <code>after:</code> or <code>in:anywhere</code> (includes Spam and Trash).</p><form method="post" action="/gmail/search"><label for="q">Email to summarize</label><input id="q" name="q" maxlength="200" value="${escape(query)}" placeholder="Summarize email from..." required> <button>Find emails</button></form><small>Choose the matching email to read its summary. Only your connected mailbox is searched.</small></section>`;
+  async function listing(res: ServerResponse, session: Session, query: string, title: string, pageToken="",displayQuery="") {
     const params = new URLSearchParams({ maxResults: "10", q: query });
-    const result = await gmail<{ messages?: { id?: string }[] }>(session, "messages?" + params);
+    if(pageToken)params.set("pageToken",pageToken);
+    const result = await gmail<{ messages?: { id?: string }[]; nextPageToken?:string }>(session, "messages?" + params);
     const ids = (result.messages ?? []).map(x => x.id ?? "").filter(x => ID.test(x)).slice(0, 10);
-    const messages = await Promise.all(ids.map(id => gmail<GoogleMessage>(session, "messages/" + encodeURIComponent(id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date")));
-    page(res, 200, nav(session) + `<h2>${escape(title)}</h2><form method="post" action="/gmail/search"><label for="q">Search your email</label><input id="q" name="q" maxlength="200" placeholder="e.g. interview or from:linkedin.com" required> <button>Search</button></form>` +
-      (messages.length ? messages.map((item, i) => `<article><a class="message-title" href="/gmail/message/${encodeURIComponent(ids[i])}">${escape(header(item,"Subject") || "(No subject)")}</a><p><small>${escape(header(item,"From"))} · ${escape(header(item,"Date"))}</small></p><p>${escape((item.snippet ?? "").slice(0, 600))}</p></article>`).join("") : "<p>No matching messages.</p>"));
+    const messages = await Promise.allSettled(ids.map(id => gmail<GoogleMessage>(session, "messages/" + encodeURIComponent(id) + "?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Date")));
+    const next = typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
+    const more = next?`<form method="post" action="/gmail/search"><input type="hidden" name="q" value="${escape(displayQuery||query)}"><input type="hidden" name="pageToken" value="${escape(next)}"><button>More matching emails</button></form>`:"";
+    page(res, 200, nav(session) + searchForm(displayQuery) + `<h2>${escape(title)}</h2>` +
+      (messages.length ? messages.map((entry, i) => {if(entry.status!=="fulfilled")return "";const item=entry.value;return `<article><a class="message-title" href="/gmail/message/${encodeURIComponent(ids[i])}">${escape(header(item,"Subject") || "(No subject)")}</a><p><small>${escape(header(item,"From"))} · ${escape(header(item,"Date"))}</small></p><p>${escape((item.snippet ?? "").slice(0, 600))}</p><a class="button" href="/gmail/message/${encodeURIComponent(ids[i])}">Summarize this email</a></article>`;}).join("") : "<p>No matching messages. Try a different sender or keyword.</p>")+(messages.some(m=>m.status==="rejected")?"<p class='notice'>Some matching messages could not be loaded.</p>":"")+more);
   }
+  function validPageToken(token:string){return token.length<=1000&&!/[\x00-\x20\x7f]/.test(token);}
 
   const sendConsent=()=>`<section><h2>Enable email sending</h2><p>Continue with the same Google account to grant Gmail send permission. This never sends email by itself. Each message must be composed, reviewed and approved by you.</p><form method="post" action="/gmail/authorize-send"><button>Authorize email sending</button></form><p class="muted">You can remain read-only or revoke access in your Google account. <a href="/gmail">Back to inbox</a></p></section>`;
   const composeForm=()=>`<section><h2>Compose email</h2><p>Write a single plain-text email. You will review the exact message before sending. Up to three send attempts per Gmail account per hour in this beta.</p><form method="post" action="/gmail/review"><label for="to">Recipient email</label><input type="email" id="to" name="to" maxlength="254" placeholder="name@example.com" required><label for="subject">Subject</label><input id="subject" name="subject" maxlength="200" required><label for="body">Message</label><textarea id="body" name="body" rows="10" maxlength="6000" required></textarea><button style="margin-top:14px">Review email</button></form><p class="muted">No attachments, bulk sending, or automated replies. A draft stays in this short-lived session for up to ten minutes and is not stored in the database.</p></section>`;
@@ -364,16 +387,18 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       } else if(path==="/gmail/match" && req.method==="POST"){
         await matchResume(req,res,session);
       } else if (path === "/gmail/search" && req.method === "POST") {
-        const query = (await form(req)).get("q")?.trim() ?? "";
-        if (!query || query.length > 200) { page(res, 400, "<p>Enter a search of 1–200 characters. <a href='/gmail'>Back</a>.</p>"); return true; }
-        await listing(res, session, query, "Search results");
+        const fields=await form(req,6144);
+        const query = fields.get("q")?.trim() ?? "";
+        const pageToken=fields.get("pageToken")??"";
+        if (!query || query.length > 200 || !validPageToken(pageToken)) { page(res, 400, "<p>Enter a search of 1–200 characters. <a href='/gmail'>Back</a>.</p>"); return true; }
+        await listing(res, session, normalizeMailQuery(query), "Matching emails", pageToken, query);
       } else if (path.startsWith("/gmail/message/") && req.method === "GET") {
         const id = path.slice("/gmail/message/".length);
         if (!ID.test(id)) { page(res, 400, "<p>Invalid message ID.</p>"); return true; }
         const message = await gmail<GoogleMessage>(session, "messages/" + encodeURIComponent(id) + "?format=full");
         const text = plainText(message.payload) || htmlToText(htmlBody(message.payload));
         const readable = text || message.snippet || "";
-        page(res, 200, nav(session) + summaryBox(readable,header(message,"Subject"),!text) + `<article><h2>${escape(header(message,"Subject") || "(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${text ? "<h3>Email text (up to 24,000 characters)</h3>" : "<h3>Email preview (plain text unavailable)</h3>"}<pre>${escape(text || message.snippet || "No plain-text body available.")}</pre></article><p class="muted">Attachments and original HTML are not displayed. Local extractive summary is available; generative AI is not enabled in this test.</p>`);
+        page(res, 200, nav(session) + searchForm() + summaryBox(readable,header(message,"Subject"),!text) + `<article><h2>${escape(header(message,"Subject") || "(No subject)")}</h2><p><small>${escape(header(message,"From"))} · ${escape(header(message,"Date"))}</small></p>${text ? "<h3>Email text (up to 24,000 characters)</h3>" : "<h3>Email preview (plain text unavailable)</h3>"}<pre>${escape(text || message.snippet || "No plain-text body available.")}</pre></article><p class="muted">Attachments and original HTML are not displayed. Local extractive summary is available; generative AI is not enabled in this test.</p>`);
       } else {
         page(res, 405, "<p>Method not allowed. <a href='/gmail'>Back</a>.</p>");
       }

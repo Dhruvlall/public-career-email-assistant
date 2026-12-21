@@ -14,7 +14,7 @@ export const homepage = `<!doctype html>
 <header><div class="shell top"><a class="brand" href="/">Career &amp; Email Assistant</a><a class="button" href="/account">My account</a></div></header>
 <main class="shell">
 <h1>Find the right role. Make email easier.</h1>
-<p class="lead">Compare your résumé with jobs you choose, summarize emails, and prepare recruiter messages. Guest tools run in your browser; no account is needed.</p>
+<p class="lead">Upload a résumé, find remote jobs or compare your own listings, summarize emails, and prepare recruiter messages. No account is needed for guest tools.</p>
 <div class="tabs" role="tablist" aria-label="Assistant tools">
 <button type="button" class="tab" id="tab-match" role="tab" aria-controls="match" aria-selected="true">Job match</button>
 <button type="button" class="tab" id="tab-summary" role="tab" aria-controls="summary" aria-selected="false" tabindex="-1">Email summary</button>
@@ -23,17 +23,17 @@ export const homepage = `<!doctype html>
 <section class="panel" id="match" role="tabpanel" aria-labelledby="tab-match">
 <h2>Compare your résumé to job descriptions</h2><p class="subtle">Paste one or more real job descriptions, including titles and requirements. Separate jobs with a line containing three hyphens (---).</p>
 <form id="match-form" autocomplete="off">
-<div class="fields"><div><label for="resume">Résumé text</label><textarea id="resume" rows="10" minlength="30" maxlength="50000" required placeholder="Skills, work experience, projects, education..."></textarea></div><div><label for="jobs">Job descriptions</label><textarea id="jobs" rows="10" minlength="20" maxlength="50000" required placeholder="Role title&#10;Company: ...&#10;Location: ...&#10;Requirements: ..."></textarea></div></div>
-<div class="controls"><button type="submit">Compare jobs</button><button type="reset" class="secondary">Clear</button></div>
+<div><label for="resume-file">Upload résumé (PDF or TXT, up to 4 MB)</label><input id="resume-file" type="file" accept=".pdf,.txt,application/pdf,text/plain"><div class="controls"><button id="load-resume" type="button" class="secondary">Extract résumé text</button><span id="upload-status" class="subtle" role="status"></span></div><p class="subtle">TXT stays in your browser. Clicking Extract sends a text-based PDF to our server for temporary extraction (first 30 pages); no document is retained. Review the extracted text below before matching.</p></div><div class="fields"><div><label for="resume">Résumé text</label><textarea id="resume" rows="10" minlength="30" maxlength="50000" required placeholder="Skills, work experience, projects, education..."></textarea></div><div><label for="jobs">Job descriptions</label><textarea id="jobs" rows="10" minlength="20" maxlength="50000" required placeholder="Role title&#10;Company: ...&#10;Location: ...&#10;Requirements: ..."></textarea></div></div>
+<div class="controls"><button type="submit">Compare pasted jobs</button><button type="reset" class="secondary">Clear</button></div>
 </form><div class="result" id="match-result" aria-live="polite" hidden></div></section>
 <section class="panel" id="summary" role="tabpanel" aria-labelledby="tab-summary" hidden>
-<h2>Summarize an email</h2><p class="subtle">Get key points, possible actions, and stated dates from the original message. Do not paste passwords or one-time codes.</p>
+<h2>Summarize an email</h2><div class="beta"><div><h3>Find and summarize any email</h3><p class="subtle">Connect your own Gmail test account, search by sender, subject, date or keyword across your mailbox, then open a matching message to see its summary.</p></div><a href="/gmail">Search &amp; summarize Gmail</a></div><p class="subtle">Or paste an email below. Get key points, possible actions, and stated dates from the original message. Do not paste passwords or one-time codes.</p>
 <form id="summary-form" autocomplete="off"><label for="subject">Email subject (optional)</label><input id="subject" maxlength="500"><label for="email">Email text</label><textarea id="email" rows="10" minlength="10" maxlength="24000" required placeholder="Paste the email you want to summarize..."></textarea><div class="controls"><button type="submit">Summarize email</button><button type="reset" class="secondary">Clear</button></div></form><div class="result" id="summary-result" aria-live="polite" hidden></div></section>
 <section class="panel" id="draft" role="tabpanel" aria-labelledby="tab-draft" hidden>
 <h2>Draft a recruiter email</h2><p class="subtle">Provide the real role and your relevant experience. Review and copy the draft into your email app; nothing is sent automatically.</p>
 <form id="draft-form" autocomplete="off"><div class="fields"><div><label for="role">Role</label><input id="role" maxlength="150" required></div><div><label for="company">Company</label><input id="company" maxlength="150" required></div></div><label for="name">Recipient name (optional)</label><input id="name" maxlength="120"><label for="experience">Relevant experience</label><textarea id="experience" rows="6" minlength="10" maxlength="3000" required></textarea><div class="controls"><button type="submit">Create draft</button><button type="reset" class="secondary">Clear</button></div></form><div class="result" id="draft-result" aria-live="polite" hidden></div></section>
 <section class="beta"><div><h2>Use your own inbox</h2><p class="subtle">The Gmail beta supports reading, summaries and résumé PDF matching from existing job-alert emails for authorized Google test accounts. Sending is available in the beta after separate permission and explicit message approval.</p></div><a href="/gmail">Open Gmail beta →</a></section>
-<p class="note">Guest tools do not upload or save pasted text. The browser processes it locally until you clear the fields or leave the page. Matching uses visible text and recognized skill terms; summaries are extractive, not generative AI. Jobs are not verified live vacancies. Review results against the original source.</p>
+<p class="note">Pasted text and job matching stay in your browser. PDF extraction happens on the server only when you choose Extract; read our privacy notice. Matching uses visible text and recognized skill terms; summaries are extractive, not generative AI. Jobs are not verified live vacancies. Review results against the original source.</p>
 <noscript><p class="error">Enable JavaScript to use the local guest tools.</p></noscript>
 </main><footer class="footer"><div class="shell"><span>Career &amp; Email Assistant · Public guest preview</span><a href="/privacy">Privacy notice</a><a href="/terms">Beta terms</a></div></footer>
 <script type="module" src="/assets/public-ui.js"></script></body></html>`;
@@ -60,7 +60,7 @@ export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:s
     "X-Content-Type-Options":"nosniff",
     "X-Frame-Options":"DENY",
     "Referrer-Policy":"no-referrer",
-    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     "Permissions-Policy":"camera=(), microphone=(), geolocation=()"
   });
   res.end(req.method==="HEAD"?undefined:content);
