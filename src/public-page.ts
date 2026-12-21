@@ -14,7 +14,7 @@ export const homepage = `<!doctype html>
 <header><div class="shell top"><a class="brand" href="/">Career &amp; Email Assistant</a><a class="button" href="/account">My account</a></div></header>
 <main class="shell">
 <h1>Find the right role. Make email easier.</h1>
-<p class="lead">Upload a résumé, find remote jobs or compare your own listings, summarize emails, and prepare recruiter messages. No account is needed for guest tools.</p>
+<p class="lead">Upload a résumé, compare job descriptions, summarize emails, and prepare recruiter messages. No account is needed for guest tools.</p>
 <div class="tabs" role="tablist" aria-label="Assistant tools">
 <button type="button" class="tab" id="tab-match" role="tab" aria-controls="match" aria-selected="true">Job match</button>
 <button type="button" class="tab" id="tab-summary" role="tab" aria-controls="summary" aria-selected="false" tabindex="-1">Email summary</button>
