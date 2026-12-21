@@ -55,7 +55,10 @@ test("account OAuth uses basic identity, verifies PKCE and nonce, and isolates d
   const post=(path,sid,body={},requestOrigin=origin)=>request(path,{method:"POST",headers:{origin:requestOrigin,cookie:sid,"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams(body)});
   try {
     assert.equal((await request("/health/account")).status,200);
-    assert.equal((await request("/account")).status,200);
+    const loginPage=await request("/account");
+    assert.equal(loginPage.status,200);
+    assert.equal(loginPage.headers.get("referrer-policy"),"same-origin");
+    assert.equal((await request("/account/signin",{method:"POST",headers:{origin:"null"}})).status,403);
     assert.equal((await request("/account/signin",{method:"POST",headers:{origin:"https://wrong.test"}})).status,403);
     const wrong=await start();
     assert.equal((await finish("bad",wrong,{nonce:"wrong"})).status,503);
