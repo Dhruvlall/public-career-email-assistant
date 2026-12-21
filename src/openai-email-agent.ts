@@ -1,5 +1,19 @@
 // Server-only model calls. No Gmail tokens, credentials, or attachments are sent.
 type Fetcher=typeof fetch;
+export class EmailModelError extends Error {
+  constructor(public readonly code:string, message:string){super(message);this.name="EmailModelError";}
+}
+async function modelFailure(response:Response):Promise<EmailModelError>{
+  let code="";
+  try{const data=await response.json() as {error?:{code?:string;type?:string}};code=data.error?.code??data.error?.type??"";}catch{}
+  if(response.status===401)return new EmailModelError("auth","OpenAI rejected the API key. Ask the project administrator to check the replacement key in Railway.");
+  if(response.status===403||response.status===404)return new EmailModelError("model_access","OpenAI denied access to the configured model. Ask the administrator to verify model access and OPENAI_MODEL.");
+  if(response.status===429&&["insufficient_quota","billing_hard_limit_reached"].includes(code))return new EmailModelError("quota","OpenAI API quota is unavailable. Ask the project administrator to check API usage limits and account status.");
+  if(response.status===429)return new EmailModelError("rate_limit","OpenAI is rate limiting requests. Wait briefly and try again; if this persists, ask the administrator to check API limits.");
+  if(response.status===400)return new EmailModelError("bad_request","OpenAI rejected the model request. Check that the configured model supports the Responses API and structured output.");
+  return new EmailModelError("provider_error","OpenAI is temporarily unavailable. Try again shortly.");
+}
+
 type MessageInput={id:string;subject:string;sender:string;date:string;body:string};
 type Digest={id:string;bullets:string[];actionLines:string[];dateLines:string[]};
 const stringArray={type:"array",items:{type:"string"}};
@@ -7,17 +21,18 @@ const digestSchema={type:"object",additionalProperties:false,properties:{summari
 const planSchema={type:"object",additionalProperties:false,properties:{query:{type:"string"},focus:{type:"string"}},required:["query","focus"]};
 export function createEmailModel(apiKey=process.env.OPENAI_API_KEY??"",model=process.env.OPENAI_MODEL??"gpt-4.1-mini",enabled=process.env.AI_GMAIL_ENABLED==="true",fetcher:Fetcher=fetch){
   async function call(name:string,schema:object,instructions:string,input:unknown){
-    if(!apiKey||!enabled)throw new Error("OpenAI email agent is not configured");
-    const response=await fetcher("https://api.openai.com/v1/responses",{
+    if(!apiKey||!enabled)throw new EmailModelError("configuration","OpenAI email agent is not configured.");
+    let response:Response;
+    try{response=await fetcher("https://api.openai.com/v1/responses",{
       method:"POST",headers:{Authorization:"Bearer "+apiKey,"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(25000),
-      body:JSON.stringify({model,store:false,instructions,input:JSON.stringify(input),max_output_tokens:2500,text:{format:{type:"json_schema",name,strict:true,schema}}})
-    });
-    if(!response.ok)throw new Error("OpenAI request failed");
+      body:JSON.stringify({model,store:false,instructions,input:JSON.stringify(input),max_output_tokens:4000,text:{format:{type:"json_schema",name,strict:true,schema}}})
+    });}catch{throw new EmailModelError("network","Could not reach OpenAI or the request timed out. Try again shortly.");}
+    if(!response.ok)throw await modelFailure(response);
     const data=await response.json() as {status?:string;output?:{content?:{type?:string;text?:string}[]}[]};
-    if(data.status!=="completed")throw new Error("OpenAI did not complete the response");
+    if(data.status!=="completed")throw new EmailModelError("incomplete","OpenAI did not complete the response. Try a narrower email search or retry.");
     const text=data.output?.flatMap(o=>o.content??[]).find(c=>c.type==="output_text")?.text;
-    if(!text||text.length>40000)throw new Error("Invalid model response");
-    return JSON.parse(text) as unknown;
+    if(!text||text.length>40000)throw new EmailModelError("invalid_response","OpenAI returned no usable summary. Try a narrower search.");
+    try{return JSON.parse(text) as unknown;}catch{throw new EmailModelError("invalid_response","OpenAI returned an unreadable summary. Try again.");}
   }
   return {
     enabled:Boolean(apiKey&&enabled),

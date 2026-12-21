@@ -1,4 +1,4 @@
-import { createEmailModel } from "./openai-email-agent.js";
+import { createEmailModel, EmailModelError } from "./openai-email-agent.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extractAlert, extractResumeDocument, extractSkills, htmlToText, PDF_MAX, rankJobs, RESUME_MAX, summarizeEmail } from "./career.js";
@@ -258,7 +258,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     const request=(fields.get("q")??"").trim(), token=fields.get("pageToken")??"", ai=fields.get("mode")==="ai";
     const respond=(status:number,data:unknown)=>{res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify(data));};
     if(!request||request.length>200||!validPageToken(token)){respond(400,{error:"Invalid summary request"});return;}
-    let query=summaryMailQuery(request),focus="";
+    let query=summaryMailQuery(request),focus="",stage="gmail_search";
     if(ai){
       if(!emailModel.enabled||!session.aiRun||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to OpenAI processing first."});return;}
       if(aiActive>=2||aiSessions.has(session)){respond(429,{error:"AI agent is busy; resume shortly."});return;}
@@ -269,9 +269,10 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     try{
     if(ai){
       const run=session.aiRun!;
-      if(!run.focus){const plan=await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
+      if(!run.focus){stage="openai_plan";const plan=await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
       query=run.query;focus=run.focus;
     }
+    stage="gmail_search";
     const params=new URLSearchParams({maxResults:"10",q:query});
     if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
     if(token)params.set("pageToken",token);
@@ -283,6 +284,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       const msg=record.value;
       return [{id:ids[i],subject:header(msg,"Subject"),sender:header(msg,"From"),date:header(msg,"Date"),body:plainText(msg.payload)||htmlToText(htmlBody(msg.payload))||msg.snippet||""}];
     });
+    stage="openai_summary";
     const modelResults=ai&&inputs.length?await emailModel.summarize(focus,inputs):undefined;
     const summaries=messages.map((record,i)=>{
       const id=ids[i];
@@ -295,7 +297,13 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     });
     const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
     respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query});
-    }catch{respond(502,{error:ai?"AI agent could not complete this batch. Check the model connection or resume.":"Gmail could not load the batch."});}
+    }catch(error){
+      const category=error instanceof EmailModelError?error.code:stage.startsWith("openai")?"model_response":"gmail_request";
+      // Only fixed diagnostic labels; never log raw errors, email content, prompts or secrets.
+      console.warn("Email summary failed: "+stage+" / "+category);
+      const message=error instanceof EmailModelError?error.message:stage.startsWith("openai")?"OpenAI returned an invalid response. Try a narrower search or retry.":"Gmail could not load the matching messages. Reconnect Gmail and try again.";
+      respond(502,{error:message,stage,category});
+    }
     finally{if(ai){aiActive--;aiSessions.delete(session);}}
   }
 
