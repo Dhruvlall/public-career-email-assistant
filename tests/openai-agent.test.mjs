@@ -20,3 +20,10 @@ test("OpenAI agent plans a Gmail query and summarizes only supplied emails",asyn
  assert.equal(createEmailModel("","test",true,fetcher).enabled,false);
  assert.equal(createEmailModel("fake","test",false,fetcher).enabled,false);
 });
+
+test("provider failures are distinguished without returning secret or private provider text",async()=>{
+ for(const [status,code,category] of [[401,"invalid_api_key","auth"],[429,"insufficient_quota","quota"],[429,"rate_limit_exceeded","rate_limit"],[404,"model_not_found","model_access"],[400,"invalid_request_error","bad_request"]]){
+   const model=createEmailModel("fake-key","test",true,async()=>Response.json({error:{code,message:"secret provider diagnostic"}},{status}));
+   await assert.rejects(model.plan("test"),error=>error.code===category&&!error.message.includes("secret provider diagnostic"));
+ }
+});
