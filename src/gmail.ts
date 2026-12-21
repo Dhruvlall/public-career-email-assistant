@@ -284,8 +284,6 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     if(!request||request.length>200||!validPageToken(token)){respond(400,{error:"Invalid summary request"});return;}
     const zone=(fields.get("zone")??"UTC").slice(0,80);
     const simple=simpleMailPlan(request,zone);
-    const localFallback=fields.get("mode")==="local-fallback";
-    if(localFallback&&!simple){respond(400,{error:"Local fallback supports complete mailbox, unread and date-based summary requests only."});return;}
     let query=simple?simple.query:summaryMailQuery(request),focus="",stage="gmail_search";
     if(ai){
       if(!emailModel.enabled||!session.aiRun||session.aiRun.request!==request){respond(403,{error:"Start an AI request and consent to OpenAI processing first."});return;}
@@ -314,7 +312,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       return [{id:ids[i],subject:header(msg,"Subject"),sender:header(msg,"From"),date:header(msg,"Date"),body:plainText(msg.payload)||htmlToText(htmlBody(msg.payload))||msg.snippet||""}];
     });
     stage="openai_summary";
-    const modelResults=ai&&inputs.length?await emailModel.summarize(focus,inputs):undefined;
+    const modelResults=ai&&inputs.length?await emailModel.summarize("User request: "+request+"\nSearch focus: "+focus,inputs):undefined;
     const summaries=messages.map((record,i)=>{
       const id=ids[i];
       if(record.status!=="fulfilled")return {id,error:"Could not load this message. Open the source to retry."};
@@ -325,7 +323,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       return {...metadata,...summarizeEmail(body||message.snippet||"",header(message,"Subject"))};
     });
     const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
-    respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query});
+    respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query,answer:ai?modelResults?.answer:undefined});
     }catch(error){
       const category=error instanceof EmailModelError?error.code:stage.startsWith("openai")?"model_response":"gmail_request";
       // Only fixed diagnostic labels; never log raw errors, email content, prompts or secrets.
