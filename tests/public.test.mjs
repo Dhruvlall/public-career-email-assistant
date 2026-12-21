@@ -44,7 +44,7 @@ test("guest workspace is public and assets are explicit, with explicit PDF-only 
     assert.doesNotMatch(code,/\b(localStorage|sessionStorage|XMLHttpRequest)\b/);
     assert.match(code,/fetch\("\/api\/resume-text"/);
     assert.equal((code.match(/\bfetch\(/g)||[]).length,1);
-    assert.match(page,/Search &amp; summarize Gmail/);
+    assert.match(page,/Open AI Email Agent/);
     const module=await (await fetch(base+"/assets/analysis.js")).text();
     assert.doesNotMatch(module,/node:child_process/);
     assert.equal((await fetch(base+"/assets/gmail.js")).status,404);

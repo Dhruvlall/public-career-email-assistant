@@ -27,6 +27,7 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
  const base="http://127.0.0.1:"+server.address().port;
  const post=(path,body,cookie="")=>fetch(base+path,{method:"POST",headers:{origin,cookie,"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams(body),redirect:"manual"});
  try {
+   const ui=await fetch(base+"/gmail/agent"); assert.equal(ui.status,200); assert.match(await ui.text(),/AI Email Agent/);
    const unauthorized=await post("/gmail/summary-batch",{q:"Summarize every email"});assert.equal(unauthorized.status,401);
    const login=await post("/auth/google",{});
    const stateCookie=login.headers.getSetCookie().find(c=>c.startsWith("__Host-cea_state=")).split(";")[0];

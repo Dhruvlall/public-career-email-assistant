@@ -162,3 +162,7 @@ The Gmail beta now offers Ask for summaries: enter a sender, topic, unread-email
 ## All-email summary agent
 
 The Gmail Ask for summaries and Summarize all emails actions now follow Gmail pagination automatically in batches of ten. The agent displays one extractive summary per message, progress, source links, and errors; users can pause or resume/retry. Processing lasts only while the page is open and the Gmail session remains authorized. Normal searches cover inbox, archived and sent mail; specify in:anywhere to include Spam and Trash. No new scopes, permanent email storage or automatic sending are introduced.
+
+## OpenAI email agent (optional)
+
+The dedicated /gmail/agent screen offers AI-driven Gmail query planning and distinct summaries for each retrieved message. It is disabled unless a project administrator sets OPENAI_API_KEY as a sealed server variable and AI_GMAIL_ENABLED=true after reviewing Google Limited Use and OpenAI data controls. OPENAI_MODEL defaults to gpt-4.1-mini. The app requires a signed-in Gmail test account and explicit per-run consent before sending requested email text and metadata to OpenAI; it does not send Gmail tokens or attachments. Model requests use store:false. Each run is capped at 50 batches of ten messages and model input at 6,000 characters per email. There is a shared daily beta limit of 100 model batches per process; configure project budget controls separately. Test first using synthetic email data. Local summaries remain usable when the model is disabled.

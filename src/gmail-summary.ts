@@ -2,6 +2,7 @@
 export {};
 const field=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const request=field<HTMLInputElement>("agent-query").value;
+const mode=field<HTMLInputElement>("agent-mode")?.value||"local";
 const status=field("agent-status"), results=field("agent-results");
 const pause=field<HTMLButtonElement>("agent-pause"), resume=field<HTMLButtonElement>("agent-resume");
 let token="",running=false,paused=false,done=false,processed=0,failed=0,query="";
@@ -38,7 +39,7 @@ async function run(){
  try{
    while(!paused){
      status.textContent=count()+" · Fetching next batch…";
-     const response=await fetch("/gmail/summary-batch",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({q:request,pageToken:token}),signal:AbortSignal.timeout(40000)});
+     const response=await fetch("/gmail/summary-batch",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({q:request,pageToken:token,mode}),signal:AbortSignal.timeout(mode==="ai"?75000:40000)});
      if(response.status===429)throw new Error("Rate limit reached. Wait one minute, then resume.");
      if(response.status===401)throw new Error("Gmail session expired. Reconnect Gmail and start a new summary.");
      if(!response.ok)throw new Error("Gmail could not load this batch. Resume to retry.");
