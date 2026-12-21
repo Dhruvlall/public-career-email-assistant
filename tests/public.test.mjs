@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
-import {handlePublic} from "../dist/public-page.js";
+import {handlePublic,verifiedHomepage} from "../dist/public-page.js";
 import {matchJob,summarizeEmail} from "../dist/analysis.js";
 
 test("guest workspace is public and assets are explicit, without data-submission routes",async()=>{
@@ -54,4 +54,13 @@ test("guest engine uses actual supplied evidence, not a fixed candidate",()=>{
   assert.equal(senior.skillOverlap,100);
   assert.equal(junior.classification,"Experience requirement needs review");
   assert.match(summarizeEmail("Please confirm interview by December 22. Your interview is at 10:00 am.").actionLines.join(" "),/confirm/);
+});
+
+test("Google Search Console ownership tag is inserted only for a valid public token",()=>{
+  const token="example_token-0123456789abcdef";
+  const result=verifiedHomepage(token);
+  assert.match(result,/meta name="google-site-verification" content="example_token-0123456789abcdef"/);
+  assert.ok(result.indexOf("google-site-verification")<result.indexOf("<body>"));
+  assert.doesNotMatch(verifiedHomepage('invalid"><script>alert(1)</script>'),/google-site-verification/);
+  assert.doesNotMatch(verifiedHomepage(""),/google-site-verification/);
 });

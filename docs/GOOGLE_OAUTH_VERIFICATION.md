@@ -12,9 +12,13 @@ send authorization, and review-gated plain-text sending. Guest tools are public.
 - Account controls and deletion: https://career-email-assistant-api-production.up.railway.app/account
 - Google OAuth callback: https://career-email-assistant-api-production.up.railway.app/auth/google/callback
 
-These are preparation URLs only. Google requires domain ownership verification
-for OAuth production branding. The project has no independently owned verified
-domain or dedicated public support contact yet. Do not change the production
+These are preparation URLs. Google requires domain ownership verification
+for OAuth production branding. The project is attempting verification of its exact
+assigned Railway URL using a Search Console URL-prefix property; this is not a
+guarantee that Google OAuth accepts the hostname as an authorized domain.
+The public ownership tag is configured in the service using
+`GOOGLE_SITE_VERIFICATION`, not embedded in source. Keep it in place if Google
+verifies the website. A dedicated public support contact is not yet configured. Do not change the production
 callback or publish private owner contact information until a responsible
 project operator has approved the final domain and contact details.
 

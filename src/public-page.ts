@@ -38,6 +38,13 @@ export const homepage = `<!doctype html>
 </main><footer class="footer"><div class="shell"><span>Career &amp; Email Assistant · Public guest preview</span><a href="/privacy">Privacy notice</a><a href="/terms">Beta terms</a></div></footer>
 <script type="module" src="/assets/public-ui.js"></script></body></html>`;
 
+// Google Search Console's site-owner tag is intentionally public. Allow only
+// its expected token alphabet; never interpolate arbitrary environment values.
+export function verifiedHomepage(token=process.env.GOOGLE_SITE_VERIFICATION??"") {
+  if(!/^[A-Za-z0-9_-]{16,128}$/.test(token))return homepage;
+  return homepage.replace("<head>", '<head>\n<meta name="google-site-verification" content="'+token+'">');
+}
+
 const assets: Record<string,string> = {
   "/assets/public-ui.js": "public-ui.js",
   "/assets/analysis.js": "analysis.js"
@@ -46,7 +53,7 @@ export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:s
   if (pathname !== "/" && !Object.hasOwn(assets,pathname) && !Object.hasOwn(policyPages,pathname)) return false;
   if (req.method !== "GET" && req.method !== "HEAD") {res.writeHead(405,{Allow:"GET, HEAD"});res.end();return true;}
   const html = pathname === "/" || Object.hasOwn(policyPages,pathname);
-  const content = pathname === "/" ? homepage : Object.hasOwn(policyPages,pathname)?policyPages[pathname]:readFileSync(new URL(assets[pathname],import.meta.url),"utf8");
+  const content = pathname === "/" ? verifiedHomepage() : Object.hasOwn(policyPages,pathname)?policyPages[pathname]:readFileSync(new URL(assets[pathname],import.meta.url),"utf8");
   res.writeHead(200, {
     "Content-Type":html?"text/html; charset=utf-8":"text/javascript; charset=utf-8",
     "Cache-Control":"no-store",
