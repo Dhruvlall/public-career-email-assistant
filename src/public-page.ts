@@ -31,7 +31,7 @@ export const homepage = `<!doctype html>
 <div class="chat-head"><div class="chat-avatar" aria-hidden="true">✦</div><div class="chat-title"><h2>AI Email Agent</h2><p id="chat-connection" class="subtle" role="status">Checking Gmail connection…</p></div><form id="chat-connect" action="/auth/google" method="post" hidden><input type="hidden" name="return" value="summary"><button>Connect Gmail</button></form><button type="button" class="secondary" id="chat-clear">New chat</button></div>
 <div id="chat-thread" class="chat-thread" role="log" aria-live="polite" aria-label="Conversation"><div class="chat-row assistant"><span class="chat-icon" aria-hidden="true">✦</span><div class="chat-bubble"><strong>What would you like to know about your emails?</strong><p>Ask me to summarize your inbox, find important messages, or identify emails that need a reply.</p></div></div>
 <div class="chat-suggestions" id="chat-suggestions"><button type="button" class="secondary" data-prompt="Summarize every email">Summarize every email</button><button type="button" class="secondary" data-prompt="Summarize my unread emails">Unread emails</button><button type="button" class="secondary" data-prompt="Find emails that need a reply">Needs a reply</button></div></div>
-<form id="summary-form" autocomplete="off" class="chat-composer"><label for="chat-input" class="visually-hidden">Message the AI Email Agent</label><div class="chat-input-row"><textarea id="chat-input" maxlength="200" rows="2" placeholder="Ask about your emails…" required></textarea><button type="submit" id="chat-send" disabled>Send ↑</button></div><label class="chat-consent"><input id="chat-consent" type="checkbox" required> Allow the requested email text and prompt to be processed by <span id="chat-consent-provider">the configured AI model</span> for this request.</label><div class="chat-foot"><small>Read-only · Up to <span id="chat-limit">500</span> matching emails per request · OpenAI may retain abuse-monitoring logs for up to 30 days · <a href="/privacy">Privacy notice</a></small><button id="chat-stop" type="button" class="secondary" hidden>Stop after this batch</button></div></form>
+<form id="summary-form" autocomplete="off" class="chat-composer"><label for="chat-input" class="visually-hidden">Message the AI Email Agent</label><div class="chat-input-row"><textarea id="chat-input" maxlength="200" rows="2" placeholder="Ask about your emails…" required></textarea><button type="submit" id="chat-send" disabled>Send ↑</button></div><label class="chat-consent"><input id="chat-consent" type="checkbox" required> Allow the requested email text and prompt to be processed by <span id="chat-consent-provider">the configured AI model</span> for this request.</label><div class="chat-foot"><small>Read-only · Up to <span id="chat-limit">500</span> matching emails per request · <a id="chat-local-fallback" href="/gmail" hidden>Inbox summary</a> · <a href="/privacy">Privacy notice</a></small><button id="chat-stop" type="button" class="secondary" hidden>Stop after this batch</button></div></form>
 </section>
 <section class="panel" id="draft" role="tabpanel" aria-labelledby="tab-draft" hidden>
 <h2>Draft a recruiter email</h2><p class="subtle">Provide the real role and your relevant experience. Review and copy the draft into your email app; nothing is sent automatically.</p>
@@ -53,7 +53,9 @@ const assets: Record<string,string> = {
   "/assets/public-ui.js": "public-ui.js",
   "/assets/analysis.js": "analysis.js",
   "/assets/gmail-summary.js": "gmail-summary.js",
-  "/assets/inline-email-chat.js": "inline-email-chat.js"
+  "/assets/inline-email-chat.js": "inline-email-chat.js",
+  "/assets/browser-qwen.js": "browser-qwen.js",
+  "/assets/qwen-worker.js": "qwen-worker.js"
 };
 export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:string) {
   if (pathname !== "/" && !Object.hasOwn(assets,pathname) && !Object.hasOwn(policyPages,pathname)) return false;
@@ -66,7 +68,7 @@ export function handlePublic(req: IncomingMessage,res: ServerResponse,pathname:s
     "X-Content-Type-Options":"nosniff",
     "X-Frame-Options":"DENY",
     "Referrer-Policy":pathname==="/"?"same-origin":"no-referrer",
-    "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+    "Content-Security-Policy":pathname==="/assets/qwen-worker.js"?"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src https://huggingface.co https://*.huggingface.co https://*.hf.co https://raw.githubusercontent.com; object-src 'none'":"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
     "Permissions-Policy":"camera=(), microphone=(), geolocation=()"
   });
   res.end(req.method==="HEAD"?undefined:content);
