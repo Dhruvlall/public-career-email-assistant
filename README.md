@@ -102,16 +102,23 @@ The Docker build installs Poppler and runs the tests before packaging the app.
 
 ## Public guest workspace
 
-The service root now hosts a public, account-free workspace. Paste résumé and
-job descriptions (separate jobs with a line of three hyphens), summarize pasted
-email text, or create and copy a recruiter draft. The browser runs the same
-extractive matching and summarization functions locally; input is not sent to
-the server, saved to browser storage, or sent to an external model. There is no
-automatic email sending, live job search, or unauthenticated PDF upload. The
-separate Gmail beta remains restricted to authorized Google OAuth accounts.
-The /health diagnostic and authenticated /mcp endpoint are unchanged. The
-public workspace is not a substitute for OAuth verification, durable per-user
-accounts, or the production multi-user MCP authorization flow.
+The service root hosts a public, account-free workspace. Upload a PDF, DOCX or
+TXT résumé or paste its text. The guest job finder uses existing role titles
+and recognized skills to propose relevant searches, prioritizing explicit
+experience and respecting an optional preferred role and location. Suggestions
+are computed in the browser and include direct links to LinkedIn's live Jobs
+search; LinkedIn returns and displays its own current listings. The app does
+not scrape, fetch, verify, or fabricate individual vacancies. No LinkedIn API,
+Gmail connection, or external model is required for this feature. When the
+user opens a search, only the selected role keywords and optional location are
+shared with LinkedIn. The original résumé is not uploaded to LinkedIn.
+The optional pasted-description comparison, recruiter drafts, and Gmail
+assistant remain available. PDF and DOCX document text extraction occurs
+temporarily on the server; TXT is read in the browser. No document or text is
+intentionally retained. The separate Gmail beta remains restricted to
+authorized OAuth accounts. The /health diagnostic and authenticated /mcp
+endpoint are unchanged. The public workspace is not a substitute for OAuth
+verification or production multi-user MCP authorization.
 
 ## Individual account preview
 
