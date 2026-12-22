@@ -1,4 +1,4 @@
-import { matchJob } from "./analysis.js";
+import { matchJob, recommendLinkedInRoles, linkedinJobSearchUrl } from "./analysis.js";
 
 const element = <T extends HTMLElement>(id:string) => document.getElementById(id) as T;
 const value = (id:string) => element<HTMLInputElement|HTMLTextAreaElement>(id).value.trim();
@@ -44,12 +44,13 @@ let uploadRevision=0;
 const uploadStatus=element("upload-status");
 const uploadButton=element<HTMLButtonElement>("load-resume");
 const fileInput=element<HTMLInputElement>("resume-file");
-element("match-form").addEventListener("reset",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;});
+const findJobs=element<HTMLButtonElement>("find-jobs");
+element("match-form").addEventListener("reset",()=>{uploadRevision++;uploadStatus.textContent="PDF, DOCX or TXT · Up to 4 MB";uploadButton.disabled=false;findJobs.disabled=false;});
 fileInput.addEventListener("change",()=>{uploadRevision++;uploadStatus.textContent="";uploadButton.disabled=false;if(fileInput.files?.length){element<HTMLTextAreaElement>("resume").value="";clear("match-result");uploadButton.click();}});
 uploadButton.addEventListener("click",async()=>{
   const file=fileInput.files?.[0];
-  if(!file||!file.size||file.size>4*1024*1024){uploadStatus.textContent="Choose a PDF, DOCX or TXT file up to 4 MB.";return;}
-  const current=++uploadRevision;uploadButton.disabled=true;uploadStatus.textContent="Extracting text…";
+  if(!file||!file.size||file.size>4*1024*1024){findJobs.disabled=false;uploadStatus.textContent="Choose a PDF, DOCX or TXT file up to 4 MB.";return;}
+  const current=++uploadRevision;uploadButton.disabled=true;findJobs.disabled=true;uploadStatus.textContent="Extracting text…";
   try{
     let text:string,limited=false;
     if(file.name.toLowerCase().endsWith(".txt")){text=await file.text();limited=text.length>50000;text=text.slice(0,50000);}
@@ -62,9 +63,9 @@ uploadButton.addEventListener("click",async()=>{
     if(text.trim().length<30)throw new Error("No readable résumé text. Try a text-based document or paste the text.");
     if(current!==uploadRevision)return;
     element<HTMLTextAreaElement>("resume").value=text.trim();clear("match-result");
-    uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Text extracted. Review it below.";
+    uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Résumé extracted. Your suggested LinkedIn searches are ready.";renderJobSearches();
   }catch(error){if(current===uploadRevision)uploadStatus.textContent=error instanceof Error?error.message:"Document extraction failed.";}
-  finally{if(current===uploadRevision)uploadButton.disabled=false;}
+  finally{if(current===uploadRevision){uploadButton.disabled=false;findJobs.disabled=false;}}
 });
 type Match=ReturnType<typeof matchJob>;
 function renderMatch(out:HTMLElement,j:Match){
@@ -78,8 +79,51 @@ function renderMatch(out:HTMLElement,j:Match){
   add(card,"p","Company: "+(j.company||"Not stated")+" · Location: "+(j.location||"Not stated")+" · Pay: "+(j.salary||"Not stated"));
 }
 
+
+function renderJobSearches(showValidation=false):string|null{
+  const resume=value("resume"),preferred=value("preferred-role"),location=value("job-location");
+  if(resume.length<30||resume.length>50000){
+    if(showValidation)add(result("match-result"),"p","Upload a readable résumé or paste at least 30 characters of résumé text. No job descriptions are required.");
+    else clear("match-result");
+    return null;
+  }
+  const out=result("match-result");
+  if((preferred&&!linkedinJobSearchUrl(preferred,location))||(!preferred&&location&&!linkedinJobSearchUrl("Job",location))){add(out,"p","Use a role title and city or region, not an email address, phone number or link.");return null;}
+  const profile=recommendLinkedInRoles(resume,preferred);
+  const valid=profile.roles.flatMap(role=>{const url=linkedinJobSearchUrl(role.title,location);return url?[{...role,url}]:[];});
+  add(out,"h2","Suggested LinkedIn job searches");
+  const details=add(out,"div","");details.className="job-profile";
+  add(details,"strong","Your résumé profile");
+  if(profile.experience)add(details,"p","Stated experience: "+profile.experience);
+  if(profile.skills.length){
+    const chips=add(details,"div","");chips.className="job-skills";
+    for(const skill of profile.skills.slice(0,24))add(chips,"span",skill).className="job-skill";
+    if(profile.skills.length>24)add(chips,"span","+"+(profile.skills.length-24)+" more").className="job-skill";
+  }else add(details,"p","No recognized skill names; suggestions use role titles found in the résumé.");
+  if(!valid.length){add(out,"p","No clear job title or role-specific skills were detected. Enter a preferred job title above and try again.");return null;}
+  add(out,"p","Open any recommended search to see currently available jobs on LinkedIn. These are role recommendations, not a list of vacancies or a prediction of hiring eligibility.");
+  const grid=add(out,"div","");grid.className="job-role-grid";
+  for(const [index,role] of valid.entries()){
+    const card=add(grid,"article","");
+    add(card,"p",index===0?"Top suggested search · "+role.basis:role.basis).className="basis";
+    add(card,"h3",role.title);
+    if(role.basis==="Résumé title")add(card,"p","Role title detected in the uploaded résumé.").className="subtle";
+    else if(role.basis==="Skill-based suggestion")add(card,"p","Relevant skills: "+(role.evidence.join(", ")||"based on available résumé text")).className="subtle";
+    else add(card,"p","Your requested job search.").className="subtle";
+    if(location)add(card,"p","Location: "+location).className="subtle";
+    else add(card,"p","Location: LinkedIn's default / choose on LinkedIn").className="subtle";
+    const link=add(card,"a","View live jobs on LinkedIn ↗") as HTMLAnchorElement;
+    link.href=role.url;link.target="_blank";link.rel="noopener noreferrer";link.className="button";
+  }
+  return valid[0].url;
+}
+for(const id of ["resume","preferred-role","job-location"]){element(id).addEventListener("change",()=>renderJobSearches());}
 element("match-form").addEventListener("submit",e=>{
   e.preventDefault();
+  const url=renderJobSearches(true);
+  if(url)window.open(url,"_blank","noopener,noreferrer");
+});
+element("compare-jobs").addEventListener("click",()=>{
   const out=result("match-result");
   const resume=value("resume"),raw=value("jobs");
   const jobs=raw.split(/^\s*---\s*$/m).map(x=>x.trim()).filter(Boolean);
