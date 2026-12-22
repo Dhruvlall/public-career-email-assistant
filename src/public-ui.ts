@@ -80,6 +80,15 @@ function renderMatch(out:HTMLElement,j:Match){
 }
 
 
+// The search frame has an opaque origin. Accept only bounded layout updates
+// from the current frame's exact window; no data or actions other than sizing.
+window.addEventListener("message",event=>{
+  const frame=document.querySelector<HTMLIFrameElement>("iframe.job-search-frame");
+  if(!frame||event.source!==frame.contentWindow||event.origin!=="null")return;
+  const data=event.data;
+  if(!data||typeof data!=="object"||data.type!=="job-results-height"||typeof data.height!=="number"||!Number.isFinite(data.height))return;
+  frame.style.height=Math.min(2600,Math.max(160,Math.ceil(data.height)))+"px";
+});
 const embeddedSearchEnabled=document.querySelector('meta[name="job-search-enabled"]')?.getAttribute("content")==="true";
 function renderJobSearches(showValidation=false,startSearch=false):string|null{
   const resume=value("resume"),preferred=value("preferred-role"),location=value("job-location");
@@ -103,17 +112,18 @@ function renderJobSearches(showValidation=false,startSearch=false):string|null{
   }else add(details,"p","No recognized skill names; suggestions use role titles found in the résumé.");
   if(!valid.length){add(out,"p","No clear job title or role-specific skills were detected. Enter a preferred job title above and try again.");return null;}
   const panel=add(out,"section","");panel.className="job-search-panel";
-  const heading=add(panel,"h3","Matching LinkedIn postings");
+  const top=add(panel,"div","");top.className="job-search-top";
+  const heading=add(top,"h3","Matching LinkedIn postings");
+  const liveLink=add(top,"a","Open live search ↗") as HTMLAnchorElement;
+  liveLink.className="live-search";liveLink.href=valid[0].url;liveLink.target="_blank";liveLink.rel="noopener noreferrer";
   const instructions=add(panel,"p",embeddedSearchEnabled?"Choose a role below or select Find LinkedIn jobs to search.":"Embedded listings are not yet configured. You can still open the live LinkedIn search below.");
   instructions.className="subtle";
-  const liveLink=add(panel,"a","Open live LinkedIn search ↗") as HTMLAnchorElement;
-  liveLink.href=valid[0].url;liveLink.target="_blank";liveLink.rel="noopener noreferrer";
   const show=(role:typeof valid[number])=>{
     heading.textContent="Matching LinkedIn postings · "+role.title;
     liveLink.href=role.url;
     panel.querySelector("iframe")?.remove();
     if(!embeddedSearchEnabled){instructions.textContent="Embedded listings are unavailable until the search engine is configured. Use the live LinkedIn link above.";return;}
-    instructions.textContent="Google-indexed results may include ads or expired jobs. Verify details on the original LinkedIn posting.";
+    instructions.textContent="Google-indexed listings · Check posting availability and requirements on LinkedIn. Ads may appear.";
     // Use only the same validated keywords and location as the LinkedIn link.
     const terms=new URL(role.url).searchParams;
     const query=[terms.get("keywords"),terms.get("location")].filter(Boolean).join(" ");
