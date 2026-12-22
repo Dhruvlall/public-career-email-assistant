@@ -22,7 +22,7 @@ const secret = () => randomBytes(32).toString("base64url");
 type OAuthConfig = { clientId: string; clientSecret: string; redirectUri: string };
 type Pending = { state: string; verifier: string; expires: number; upgradeSessionId?: string; agentReturn?:boolean; summaryReturn?:boolean };
 type ApprovedDraft = MailDraft & { id:string; expires:number };
-type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string;browser?:boolean;fast?:boolean}; };
+type Session = { token: string; email: string; expires: number; windowStart: number; requests: number; canSend:boolean; draft?:ApprovedDraft; aiRun?:{request:string;query:string;focus:string;pages:number;zone?:string;browser?:boolean;fast?:boolean;candidate?:string;recovered?:boolean;initialQuery?:string}; };
 type GoogleHeader = { name?: string; value?: string };
 type GooglePart = { mimeType?: string; filename?: string; body?: { data?: string }; parts?: GooglePart[]; headers?: GoogleHeader[] };
 type GoogleMessage = { id?: string; snippet?: string; payload?: GooglePart };
@@ -225,6 +225,41 @@ export function simpleMailPlan(input:string,zone="UTC",now=new Date()):{query:st
   return null;
 }
 
+/** Build a conservative candidate search independent of model-generated Gmail syntax.
+ * Candidate messages are evidence for the AI to evaluate, not established answers.
+ * Explicit search operators or unrecognized dates must not be silently widened.
+ */
+export function candidateMailQuery(input:string,zone="UTC",now=new Date()):string|null {
+  let text=input.toLowerCase().trim().replace(/[’']/g,"").replace(/[?.!]+$/,"");
+  if(/\b(?:from|to|cc|bcc|subject|after|before|older|newer|older_than|newer_than|label|in|is|has|category|filename|deliveredto|list|rfc822msgid|larger|smaller):/i.test(text))return /^-?(?:from|to|cc|bcc|subject|after|before|older|newer|older_than|newer_than|label|in|is|has|category|filename|deliveredto|list|rfc822msgid|larger|smaller):/i.test(text)?input.trim():null;
+  // Avoid silently ignoring user-specified dates we cannot parse confidently.
+  const relative=text.match(/\b(today|yesterday|this week|last week|past week|(?:last|past) (?:7|seven) days)\b/);
+  const numeric=text.match(/\b(?:last|past) (\d{1,3}) days?\b/);
+  let date="";
+  if(relative){date=mailDateFilter(relative[0],zone,now);text=text.replace(relative[0]," ");}
+  else if(numeric&&Number(numeric[1])>=1&&Number(numeric[1])<=365){date="newer_than:"+Number(numeric[1])+"d";text=text.replace(numeric[0]," ");}
+  if(/\b(?:before|after|between|since|on)\s+(?:\d|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)/i.test(text)||/\b(?:this|last|next) (?:month|year)\b/.test(text))return null;
+  const flags:string[]=[];
+  if(/\bunread\b/.test(text))flags.push("is:unread");
+  if(/\bstarred\b/.test(text))flags.push("is:starred");
+  if(/\bin(?: my| the)? inbox\b/.test(text))flags.push("in:inbox");
+  if(/\b(?:spam|trash|deleted)\b/.test(text))return null;
+  // Keep actual sender constraints when reliably parseable.
+  const address=text.match(/\b(?:from|by)\s+([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\b/i);
+  const sender=address??text.match(/\bfrom\s+([a-z0-9][a-z0-9 ._-]{1,70}?)(?=\s+(?:about|regarding|with|on|in|this|last|past|today|yesterday)\b|$)/i);
+  if(sender){const value=sender[1].trim();if(!/[{}":]/.test(value)&&!/\b(?:the last|last|past|this|my inbox)\b/.test(value)){flags.push("from:"+ (address?value:'"'+value+'"'));text=text.replace(sender[0]," ");}}
+  // Do not treat question words or generic mailbox/action words as required search terms.
+  const stop=new Set(("a an and are as at about all any be been being by can could did do does email e emails mail mails message messages find for from get give had has have how i if in is it latest list me my of on or our please recent receive received receiving say said saying see send should show summarize summarise summerize tell that the their them there these they this those to was were what when where which who why will with would you your inbox important priority urgent action actions reply replies respond response follow up attention need needs needing require required pending unread starred any every read check today yesterday week days past last new updates update task tasks").split(" "));
+  const words=[...new Set((text.match(/[\p{L}\p{N}][\p{L}\p{N}._-]{1,39}/gu)??[]).filter(w=>!stop.has(w)&&!w.includes("@")&&!/^\d+$/.test(w)))].slice(0,5);
+  const terms=words.length===1?'"'+words[0]+'"':words.length>1?"{"+words.map(w=>'"'+w+'"').join(" ")+"}":"";
+  // The time/sender/label scope is preserved; the model judges relevance from retrieved text.
+  const scoped=[...flags,date,terms].filter(Boolean).join(" ");
+  if(scoped)return scoped;
+  // Generic triage needs candidate messages, not a literal search for "important" or "reply".
+  if(/\b(?:e-?mails?|mails?|messages?|inbox|attention|reply|replies|respond|urgent|important)\b/i.test(input))return "newer_than:30d";
+  return null;
+}
+
 export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch, emailModel=createEmailModel(), browserMode=process.env.EMAIL_MODEL_PROVIDER==="browser") {
   let origin = "";
   try {
@@ -319,7 +354,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     try{
     if(ai){
       const run=session.aiRun!;
-      if(!run.focus&&!browser){stage="model_plan";const plan=simpleMailPlan(request,run.zone)||await emailModel.plan(request);run.query=plan.query;run.focus=plan.focus||"Key points, actions, dates";}
+      if(!run.focus&&!browser){stage="model_plan";const plan=simpleMailPlan(request,run.zone)||await emailModel.plan(request);run.query=plan.query;run.candidate=candidateMailQuery(request,run.zone)??undefined;run.focus=plan.focus||"Key points, actions, dates";}
       query=run.query;focus=run.focus;
     }
     stage="gmail_search";
@@ -328,7 +363,23 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     const params=new URLSearchParams({maxResults:String(batchSize),q:query});
     if(/(?:^|\s)in:anywhere(?:\s|$)/i.test(request))params.set("includeSpamTrash","true");
     if(token)params.set("pageToken",token);
-    const result=await gmail<{messages?:{id?:string}[];nextPageToken?:string;resultSizeEstimate?:number}>(session,"messages?"+params);
+    type SearchResult={messages?:{id?:string}[];nextPageToken?:string;resultSizeEstimate?:number};
+    const search=async()=>{const result=await gmail<SearchResult>(session,"messages?"+params);
+      if(!result||typeof result!=="object"||(result.messages!==undefined&&!Array.isArray(result.messages)))throw Error("Invalid Gmail search response");
+      return result;};
+    let result=await search();
+    const run=ai?session.aiRun:undefined;
+    // Recover once, without changing a pagination query or sending mailbox content to another service.
+    if(run&&!fast&&!token&&run.pages===1&&!(result.messages?.length)&&run.candidate!==undefined&&run.candidate!==query){
+      run.initialQuery=query;run.recovered=true;query=run.candidate;run.query=query;params.set("q",query);result=await search();
+    }
+    let mailboxHasMessages:boolean|undefined;
+    if(!token&&!(result.messages?.length)){
+      const check=await gmail<SearchResult>(session,"messages?"+new URLSearchParams({maxResults:"1"}));
+      mailboxHasMessages=Array.isArray(check.messages)&&check.messages.length>0;
+      console.info("Mailbox search returned zero results; mailbox "+(mailboxHasMessages?"nonempty":"empty")+"; candidate retry "+(run?.recovered?"yes":"no"));
+    }
+    const diagnostic={query,recovered:run?.recovered??false,initialQuery:run?.initialQuery,mailboxHasMessages};
     const ids=(result.messages??[]).map(x=>x.id??"").filter(x=>ID.test(x)).slice(0,10);
     const messages=await Promise.allSettled(ids.map(id=>gmail<GoogleMessage>(session,"messages/"+encodeURIComponent(id)+"?format=full")));
     const inputs=messages.flatMap((record,i)=>{
@@ -350,7 +401,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         return {...metadata,...summary,body:safeBody.slice(0,1300),excerpt:!full||safeBody.length>1300};
       });
       const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
-      respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query,fast});return;
+      respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,...diagnostic,fast});return;
     }
     stage="model_summary";
     const modelResults=ai&&inputs.length?await emailModel.summarize("User request: "+request+"\nSearch focus: "+focus,inputs):undefined;
@@ -364,7 +415,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
       return {...metadata,...summarizeEmail(body||message.snippet||"",header(message,"Subject"))};
     });
     const next=typeof result.nextPageToken==="string"&&validPageToken(result.nextPageToken)?result.nextPageToken:"";
-    respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,query,answer:ai?modelResults?.answer:undefined});
+    respond(200,{summaries,nextPageToken:next,estimate:result.resultSizeEstimate??null,...diagnostic,answer:ai?modelResults?.answer:undefined});
     }catch(error){
       const category=error instanceof EmailModelError?error.code:stage.startsWith("model")?"model_response":"gmail_request";
       // Only fixed diagnostic labels; never log raw errors, email content, prompts or secrets.
@@ -409,7 +460,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
     if(path==="/gmail/chat-status"&&req.method==="GET"){
       const session=sessions.get(cookie(req,"__Host-cea_session"));
       res.writeHead(200,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store, private","X-Content-Type-Options":"nosniff"});
-      res.end(JSON.stringify({connected:Boolean(session),configured:browserMode||emailModel.enabled,gmailEnabled:enabled,provider:modelName,maxEmails:browserMode||modelName==="Qwen · Ollama"?200:500}));return true;
+      res.end(JSON.stringify({connected:Boolean(session),configured:browserMode||emailModel.enabled,gmailEnabled:enabled,provider:modelName,account:session?.email??null,mailboxVersion:"mail-search-v3",maxEmails:browserMode||modelName==="Qwen · Ollama"?200:500}));return true;
     }
     if (!enabled) { page(res, 503, "<section><h2>Gmail configuration incomplete</h2><p>The server needs a valid Google OAuth client and HTTPS callback URL.</p></section>"); return true; }
     if (req.method === "POST" && req.headers.origin !== origin) {
@@ -503,11 +554,27 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const zone=(data.get("zone")??"UTC").slice(0,80);
         const proposed=(data.get("query")??"").trim();
         if(browser&&(proposed.length>300||/[\x00-\x1f]/.test(proposed)||(/(?:in:(?:spam|trash|anywhere)|is:(?:spam|trash))/i.test(proposed)&&!/(?:spam|trash|in:anywhere)/i.test(request)))){reply(400,{error:"The proposed Gmail filter is invalid. Try a different request."});return true;}
-        const plan=browser?simpleMailPlan(request,zone):null;
+        const quickPlan=browser?simpleMailPlan(request,zone):null;
+        const plan=quickPlan?.focus.startsWith("Gmail-marked important or starred")?null:quickPlan;
+        const candidate=browser?candidateMailQuery(request,zone):null;
         const auto=browser&&data.get("auto")==="yes"&&!data.has("query");
-        if(auto&&!plan){session.aiRun=undefined;reply(200,{ok:true,needsModel:true});return true;}
-        const fast=Boolean(auto&&plan);
-        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?(plan?.focus??request):"",pages:0,zone,browser,fast};reply(200,{ok:true,fast,focus:plan?.focus,query:browser?(plan?.query??proposed):undefined});return true;
+        const useCandidate=browser&&data.get("candidate")==="yes";
+        // A real Gmail search can be used as-is; other questions still use the model for reasoning.
+        const direct=Boolean(browser&&candidate!==null&&/^(?:-?(?:from|to|subject|after|before|newer_than|older_than|is|has|in|label|category):)/i.test(request));
+        const scoped=Boolean(auto&&!plan&&!direct&&candidate!==null&&/\b(?:after|before|newer_than|from|is|in):/i.test(candidate));
+        if(scoped){
+          // Date, sender, inbox and label scopes should not depend on an LLM guessing Gmail syntax.
+          // If keywords overconstrain an explicit date window, search that same window without them.
+          const scope=candidate!.replace(/\{(?:"[^"]+"\s*)+\}|(?<!:)\s+"[^"]+"$/g,"").trim();
+          const alternate=scope!==candidate&&/\b(?:after|before|newer_than|from|is|in):/i.test(scope)?scope:undefined;
+          session.aiRun={request,query:candidate!,focus:request,pages:0,zone,browser,fast:false,candidate:alternate};
+          reply(200,{ok:true,needsModel:true,prepared:true,candidateAvailable:true,query:candidate});return true;
+        }
+        if(auto&&!plan&&!direct){session.aiRun=undefined;reply(200,{ok:true,needsModel:true,candidateAvailable:candidate!==null});return true;}
+        if(useCandidate&&candidate===null){reply(400,{error:"Could not derive a safe candidate search. Please specify a date, sender or topic."});return true;}
+        const fast=Boolean(auto&&(plan||direct));
+        const query=browser?(plan?.query??((useCandidate||direct)?candidate!:proposed)):"";
+        session.aiRun={request,query,focus:browser?(plan?.focus??request):"",pages:0,zone,browser,fast,candidate:candidate??undefined};reply(200,{ok:true,fast,focus:plan?.focus,query:browser?query:undefined});return true;
       }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
