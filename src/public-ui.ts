@@ -63,7 +63,7 @@ uploadButton.addEventListener("click",async()=>{
     if(text.trim().length<30)throw new Error("No readable résumé text. Try a text-based document or paste the text.");
     if(current!==uploadRevision)return;
     element<HTMLTextAreaElement>("resume").value=text.trim();clear("match-result");
-    uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Résumé extracted. Your suggested LinkedIn searches are ready.";renderJobSearches();
+    uploadStatus.textContent=(limited?"Text shortened at the extraction limit. ":"")+"Résumé extracted. Select Find LinkedIn jobs to display matching postings.";renderJobSearches();
   }catch(error){if(current===uploadRevision)uploadStatus.textContent=error instanceof Error?error.message:"Document extraction failed.";}
   finally{if(current===uploadRevision){uploadButton.disabled=false;findJobs.disabled=false;}}
 });
@@ -80,7 +80,8 @@ function renderMatch(out:HTMLElement,j:Match){
 }
 
 
-function renderJobSearches(showValidation=false):string|null{
+const embeddedSearchEnabled=document.querySelector('meta[name="job-search-enabled"]')?.getAttribute("content")==="true";
+function renderJobSearches(showValidation=false,startSearch=false):string|null{
   const resume=value("resume"),preferred=value("preferred-role"),location=value("job-location");
   if(resume.length<30||resume.length>50000){
     if(showValidation)add(result("match-result"),"p","Upload a readable résumé or paste at least 30 characters of résumé text. No job descriptions are required.");
@@ -91,7 +92,7 @@ function renderJobSearches(showValidation=false):string|null{
   if((preferred&&!linkedinJobSearchUrl(preferred,location))||(!preferred&&location&&!linkedinJobSearchUrl("Job",location))){add(out,"p","Use a role title and city or region, not an email address, phone number or link.");return null;}
   const profile=recommendLinkedInRoles(resume,preferred);
   const valid=profile.roles.flatMap(role=>{const url=linkedinJobSearchUrl(role.title,location);return url?[{...role,url}]:[];});
-  add(out,"h2","Suggested LinkedIn job searches");
+  add(out,"h2","LinkedIn job finder");
   const details=add(out,"div","");details.className="job-profile";
   add(details,"strong","Your résumé profile");
   if(profile.experience)add(details,"p","Stated experience: "+profile.experience);
@@ -101,7 +102,30 @@ function renderJobSearches(showValidation=false):string|null{
     if(profile.skills.length>24)add(chips,"span","+"+(profile.skills.length-24)+" more").className="job-skill";
   }else add(details,"p","No recognized skill names; suggestions use role titles found in the résumé.");
   if(!valid.length){add(out,"p","No clear job title or role-specific skills were detected. Enter a preferred job title above and try again.");return null;}
-  add(out,"p","Open any recommended search to see currently available jobs on LinkedIn. These are role recommendations, not a list of vacancies or a prediction of hiring eligibility.");
+  const panel=add(out,"section","");panel.className="job-search-panel";
+  const heading=add(panel,"h3","Matching LinkedIn postings");
+  const instructions=add(panel,"p",embeddedSearchEnabled?"Choose a role below or select Find LinkedIn jobs to search.":"Embedded listings are not yet configured. You can still open the live LinkedIn search below.");
+  instructions.className="subtle";
+  const liveLink=add(panel,"a","Open live LinkedIn search ↗") as HTMLAnchorElement;
+  liveLink.href=valid[0].url;liveLink.target="_blank";liveLink.rel="noopener noreferrer";
+  const show=(role:typeof valid[number])=>{
+    heading.textContent="Matching LinkedIn postings · "+role.title;
+    liveLink.href=role.url;
+    panel.querySelector("iframe")?.remove();
+    if(!embeddedSearchEnabled){instructions.textContent="Embedded listings are unavailable until the search engine is configured. Use the live LinkedIn link above.";return;}
+    instructions.textContent="Google-indexed results may include ads or expired jobs. Verify details on the original LinkedIn posting.";
+    // Use only the same validated keywords and location as the LinkedIn link.
+    const terms=new URL(role.url).searchParams;
+    const query=[terms.get("keywords"),terms.get("location")].filter(Boolean).join(" ");
+    const frame=document.createElement("iframe");
+    frame.className="job-search-frame";
+    frame.title="LinkedIn job postings for "+role.title;
+    frame.sandbox.add("allow-scripts","allow-popups","allow-popups-to-escape-sandbox");
+    frame.referrerPolicy="no-referrer";
+    frame.src="/job-search-results?"+new URLSearchParams({q:query});
+    panel.append(frame);
+  };
+  add(out,"h3","Recommended roles");
   const grid=add(out,"div","");grid.className="job-role-grid";
   for(const [index,role] of valid.entries()){
     const card=add(grid,"article","");
@@ -112,16 +136,21 @@ function renderJobSearches(showValidation=false):string|null{
     else add(card,"p","Your requested job search.").className="subtle";
     if(location)add(card,"p","Location: "+location).className="subtle";
     else add(card,"p","Location: LinkedIn's default / choose on LinkedIn").className="subtle";
-    const link=add(card,"a","View live jobs on LinkedIn ↗") as HTMLAnchorElement;
-    link.href=role.url;link.target="_blank";link.rel="noopener noreferrer";link.className="button";
+    if(embeddedSearchEnabled){
+      const button=add(card,"button","Show matching jobs") as HTMLButtonElement;
+      button.type="button";button.addEventListener("click",()=>{show(role);panel.scrollIntoView({block:"start",behavior:"smooth"});});
+    }else{
+      const link=add(card,"a","View live jobs on LinkedIn ↗") as HTMLAnchorElement;
+      link.href=role.url;link.target="_blank";link.rel="noopener noreferrer";link.className="button";
+    }
   }
+  if(startSearch)show(valid[0]);
   return valid[0].url;
 }
 for(const id of ["resume","preferred-role","job-location"]){element(id).addEventListener("change",()=>renderJobSearches());}
 element("match-form").addEventListener("submit",e=>{
   e.preventDefault();
-  const url=renderJobSearches(true);
-  if(url)window.open(url,"_blank","noopener,noreferrer");
+  renderJobSearches(true,true);
 });
 element("compare-jobs").addEventListener("click",()=>{
   const out=result("match-result");
