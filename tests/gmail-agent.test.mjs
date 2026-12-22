@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
-import { createGmailHandler,summaryMailQuery,simpleMailPlan } from "../dist/gmail.js";
+import { createGmailHandler,summaryMailQuery,simpleMailPlan,candidateMailQuery } from "../dist/gmail.js";
 test("every email request searches the entire ordinary mailbox",()=>{
  assert.equal(summaryMailQuery("Summarize every email"),"in:anywhere");
  assert.equal(summaryMailQuery("Summarize every mail"),"in:anywhere");
@@ -16,6 +16,7 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
    if(url.pathname.endsWith("/profile"))return Response.json({emailAddress:"test@example.test"});
    if(url.pathname.endsWith("/messages")){
      const page=url.searchParams.get("pageToken");
+     if(["subject:impossible", "from:nobody@example.test"].includes(url.searchParams.get("q")))return Response.json({resultSizeEstimate:0});
      return Response.json(page?{messages:[{id:"second"}]}:{messages:[{id:"first"}],nextPageToken:"next"});
    }
    if(/\/messages\/(first|second)$/.test(url.pathname))return Response.json({payload:{mimeType:"text/plain",headers:[{name:"Subject",value:"Meeting"}],body:{data:Buffer.from("Please attend the project meeting tomorrow. Bring the project report.").toString("base64url")}}});
@@ -43,12 +44,30 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
    assert.ok(calls.some(u=>u.searchParams.get("pageToken")==="next"));
    for(const request of ["what are important mails this week","what were the linkedin job alerts"]){
      const start=await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone:"Asia/Kolkata",mode:"browser",auto:"yes"},session);
-     assert.equal(start.status,200);const plan=await start.json();assert.equal(plan.fast,true);
+     assert.equal(start.status,200);const plan=await start.json();if(request.includes("important")){assert.equal(plan.prepared,true);assert.equal(plan.needsModel,true);assert.match(plan.query,/^after:/);}else assert.equal(plan.fast,true);
      const batch=await post("/gmail/summary-batch",{q:request,mode:"browser",zone:"Asia/Kolkata"},session);
      assert.equal(batch.status,200);const result=await batch.json();
      assert.equal(result.query,plan.query);assert.ok(result.summaries[0].bullets.length);
      assert.ok(calls.some(u=>u.pathname.endsWith("/messages")&&u.searchParams.get("q")===plan.query));
    }
+   const status=await fetch(base+"/gmail/chat-status",{headers:{cookie:session}});const connection=await status.json();
+   assert.equal(connection.account,"test@example.test");assert.equal(connection.mailboxVersion,"mail-search-v3");
+   const request="What did the recruiter say about interview?";
+   const auto=await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone:"UTC",mode:"browser",auto:"yes"},session);
+   assert.equal((await auto.json()).needsModel,true);
+   const bad=await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone:"UTC",mode:"browser",query:"subject:impossible"},session);
+   assert.equal(bad.status,200);
+   const recovered=await post("/gmail/summary-batch",{q:request,mode:"browser",zone:"UTC"},session);
+   assert.equal(recovered.status,200);const retry=await recovered.json();
+   assert.equal(retry.recovered,true);assert.equal(retry.initialQuery,"subject:impossible");
+   assert.equal(retry.query,candidateMailQuery(request,"UTC"));assert.ok(retry.summaries.length);
+   assert.ok(calls.some(u=>u.searchParams.get("q")==="subject:impossible"));
+   assert.ok(calls.some(u=>u.searchParams.get("q")===retry.query));
+   const raw="from:nobody@example.test";
+   const startEmpty=await post("/gmail/chat-start",{q:raw,aiConsent:"yes",zone:"UTC",mode:"browser",auto:"yes"},session);
+   assert.equal(startEmpty.status,200);assert.equal((await startEmpty.json()).fast,true);
+   const empty=await post("/gmail/summary-batch",{q:raw,mode:"browser",zone:"UTC"},session);
+   assert.equal(empty.status,200);const diagnostics=await empty.json();assert.equal(diagnostics.mailboxHasMessages,true);assert.equal(diagnostics.summaries.length,0);assert.equal(diagnostics.query,raw);
    assert.ok(!calls.some(u=>u.pathname.endsWith("/send")));
  } finally{handler.close();await new Promise(resolve=>server.close(resolve));}
 });
@@ -71,4 +90,14 @@ test("natural mailbox requests use real Gmail filters without model planning",()
  assert.equal(simpleMailPlan("Find LinkedIn job alerts from the last 7 days","UTC",now).query,"from:linkedin.com {subject:job subject:jobs subject:alert} newer_than:7d");
  assert.equal(simpleMailPlan("Find LinkedIn job alerts from last 7 days","UTC",now).query,"from:linkedin.com {subject:job subject:jobs subject:alert} newer_than:7d");
  assert.equal(simpleMailPlan("What did my recruiter say about tomorrow?","UTC",now),null);
+});
+
+test("candidate retrieval excludes generic question words, preserves explicit dates and senders",()=>{
+ const now=new Date("2026-12-22T04:30:00Z");
+ const week=Date.parse("2026-12-20T18:30:00Z")/1000;
+ assert.equal(candidateMailQuery("Which emails need a reply this week?","Asia/Kolkata",now),"after:"+week);
+ assert.equal(candidateMailQuery("What did the recruiter say about interview?","UTC",now),'{"recruiter" "interview"}');
+ assert.equal(candidateMailQuery("What did I receive from recruiter@example.com about interview?","UTC",now),'from:recruiter@example.com "interview"');
+ assert.equal(candidateMailQuery("from:nobody@example.test","UTC",now),"from:nobody@example.test");
+ assert.equal(candidateMailQuery("Tell me what happened before 15 December","UTC",now),null);
 });
