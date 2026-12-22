@@ -85,7 +85,7 @@ async function runChat(request:string){
        if(stopping){progress.textContent="Stopped before accessing emails.";return;}
        await pacedPost("/gmail/chat-start",{q:request,aiConsent:"yes",zone,mode:"browser",query},12000,progress);
      }
-     if(fast)add(answer,"p","Quick summary · key points extracted directly from your emails (no model download).");
+     if(fast)add(answer,"p","Quick summary · "+(typeof started.focus==="string"?started.focus:"Key points extracted directly from your emails")+".");
    }else{await pacedPost("/gmail/chat-start",{q:request,aiConsent:"yes",zone},12000,progress);}
    while(!stopping){
      const data=await pacedPost("/gmail/summary-batch",{q:request,pageToken:token,mode:browserMode?"browser":"ai",zone},130000,progress);
@@ -97,7 +97,7 @@ async function runChat(request:string){
      if(!Array.isArray(data.summaries)||typeof data.nextPageToken!=="string")throw Error("Invalid summary response.");
      if(typeof data.answer==="string"&&data.answer.trim()){const reply=add(answer,"p",data.answer);reply.style.whiteSpace="pre-wrap";}
      for(const item of data.summaries){if(!item||typeof item.id!=="string"||seen.has(item.id))continue;seen.add(item.id);count++;if(item.error)failed++;render(answer,item);}
-     if(!data.nextPageToken){progress.textContent=count?("Processed "+count+" emails"+(failed?" · "+failed+" unavailable":"")+"."):"No matching emails found.";break;}
+     if(!data.nextPageToken){progress.textContent=count?("Processed "+count+" emails"+(failed?" · "+failed+" unavailable":"")+"."):"No emails matched this Gmail search: "+(data.query||"(all ordinary mail)")+". Check the filter or try a broader date range or sender. If you expected results, compare with the same search in Gmail.";break;}
      if(tokens.has(data.nextPageToken))throw Error("Gmail returned a repeated page. Start a new request.");
      tokens.add(data.nextPageToken);token=data.nextPageToken;progress.textContent="Processed "+count+" emails. Reading more…";
      if(count>=maxEmails){progress.textContent="Reached the "+maxEmails+"-email beta limit. Narrow your request for more results.";break;}
