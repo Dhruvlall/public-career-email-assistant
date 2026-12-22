@@ -111,8 +111,7 @@ Google Programmable Search Engine restricted to `*.linkedin.com/jobs/view/*`
 with SafeSearch enabled, then set its public search engine ID in Railway as
 `LINKEDIN_SEARCH_ENGINE_ID`. Do not set it to an unrelated or whole-web
 engine. Clicking "Find LinkedIn jobs" or a recommended role loads indexed
-individual postings in an opaque, sandboxed iframe. Only role keywords and
-optional location are sent to Google; the full résumé and inbox are isolated
+individual postings in an opaque, sandboxed iframe. Users can refine results by job title, location and experience range without re-uploading the résumé. Experience is a keyword-based approximation, not verified requirements. Only selected role keywords, optional location, and experience filter terms are sent to Google; the full résumé and inbox are isolated
 from third-party scripts. Search terms appear in the frame URL. Results may
 include ads, missing company/location/pay details, or expired postings. A
 direct LinkedIn search link is available for fresh results. Without an engine
