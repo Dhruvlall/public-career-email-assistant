@@ -106,12 +106,19 @@ The service root hosts a public, account-free workspace. Upload a PDF, DOCX or
 TXT résumé or paste its text. The guest job finder uses existing role titles
 and recognized skills to propose relevant searches, prioritizing explicit
 experience and respecting an optional preferred role and location. Suggestions
-are computed in the browser and include direct links to LinkedIn's live Jobs
-search; LinkedIn returns and displays its own current listings. The app does
-not scrape, fetch, verify, or fabricate individual vacancies. No LinkedIn API,
-Gmail connection, or external model is required for this feature. When the
-user opens a search, only the selected role keywords and optional location are
-shared with LinkedIn. The original résumé is not uploaded to LinkedIn.
+are computed in the browser. To activate the embedded listings, create a free
+Google Programmable Search Engine restricted to `*.linkedin.com/jobs/view/*`
+with SafeSearch enabled, then set its public search engine ID in Railway as
+`LINKEDIN_SEARCH_ENGINE_ID`. Do not set it to an unrelated or whole-web
+engine. Clicking "Find LinkedIn jobs" or a recommended role loads indexed
+individual postings in an opaque, sandboxed iframe. Only role keywords and
+optional location are sent to Google; the full résumé and inbox are isolated
+from third-party scripts. Search terms appear in the frame URL. Results may
+include ads, missing company/location/pay details, or expired postings. A
+direct LinkedIn search link is available for fresh results. Without an engine
+ID the site explicitly shows that embedded listings are not configured.
+The app does not scrape LinkedIn, verify or fabricate vacancies, or require a
+LinkedIn API key, Gmail connection or external model for this job feature.
 The optional pasted-description comparison, recruiter drafts, and Gmail
 assistant remain available. PDF and DOCX document text extraction occurs
 temporarily on the server; TXT is read in the browser. No document or text is
