@@ -161,9 +161,8 @@ const googleConfig={
   clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
   redirectUri: process.env.GOOGLE_REDIRECT_URI ?? ""
 };
-let publicOrigin="";
-try {const u=new URL(googleConfig.redirectUri);if(u.protocol==="https:")publicOrigin=u.origin;}catch{}
-const guestApi=createGuestApi(publicOrigin);
+// Guest document uploads do not depend on Google OAuth or account sign-in.
+const guestApi=createGuestApi(process.env.PUBLIC_ORIGIN ?? "");
 const gmailHandler = createGmailHandler(googleConfig);
 const accountsHandler = createAccountsHandler(googleConfig, process.env.DATABASE_URL?makeAccountStore(process.env.DATABASE_URL):undefined, gmailHandler.clearSession);
 

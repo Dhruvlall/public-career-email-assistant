@@ -5,12 +5,25 @@ function json(res:ServerResponse,status:number,data:unknown,extra:Record<string,
   res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'",...extra});
   res.end(JSON.stringify(data));
 }
-export function createGuestApi(origin:string,extractor:typeof extractPdf=extractPdf){
+// Only trust an explicitly configured website origin, never request headers
+// or the Google OAuth callback. HTTP is supported only for local development.
+function normalizePublicOrigin(value:string):string{
+  try{
+    const url=new URL(value.trim());
+    const local=["localhost","127.0.0.1","[::1]"].includes(url.hostname);
+    if(url.protocol!=="https:"&&!(url.protocol==="http:"&&local))return "";
+    if(url.username||url.password||url.pathname!=="/"||url.search||url.hash)return "";
+    return url.origin;
+  }catch{return "";}
+}
+export function createGuestApi(publicOrigin:string,extractor:typeof extractPdf=extractPdf){
+  const origin=normalizePublicOrigin(publicOrigin);
   let active=0,windowStart=0,requests=0;
   return async(req:IncomingMessage,res:ServerResponse,path:string)=>{
     if(path!=="/api/resume-text")return false;
     if(req.method!=="POST"){json(res,405,{error:"Method not allowed"});return true;}
-    if(!origin||req.headers.origin!==origin){json(res,403,{error:"Upload must originate from the assistant website."});return true;}
+    if(!origin){json(res,503,{error:"Document upload is not configured. Paste your résumé text or use TXT instead."});return true;}
+    if(req.headers.origin!==origin){json(res,403,{error:"Upload must originate from the assistant website."});return true;}
     const mime=req.headers["content-type"]; const docx=mime==="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     if(mime!=="application/pdf"&&!docx){json(res,415,{error:"Choose a text-based PDF, DOCX or TXT file."});return true;}
     const length=Number(req.headers["content-length"]??0);

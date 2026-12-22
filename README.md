@@ -31,6 +31,9 @@ Deploy this repository as a Node service. Set:
 - `MCP_BEARER_TOKEN` to a strong random secret.
 - `PORT` is supplied by Railway automatically.
 - `DATABASE_URL` as a private connection reference to the PostgreSQL account database.
+- `PUBLIC_ORIGIN` to the exact HTTPS origin of the public website (for example,
+  `https://career-email-assistant-api-production.up.railway.app`).
+  This is required for guest PDF/DOCX uploads and is independent of Google OAuth.
 
 Generate a Railway public domain after the service is healthy. Keep the MCP endpoint private until user-level authentication and OAuth are implemented.
 
@@ -169,6 +172,12 @@ service restart clears the short-lived Gmail sessions and beta counters.
 ## Resume documents and direct email summaries
 
 Guest uploads automatically extract text from PDF, DOCX or TXT (4 MB limit). TXT remains in the browser; PDFs and DOCX are processed temporarily on the server. DOCX extracts the main document, not images or embedded objects. Review the extracted text before matching. Gmail resume matching also accepts these formats. Python 3 is required alongside Poppler for DOCX extraction.
+
+Set `PUBLIC_ORIGIN` in the server environment to the website's origin (scheme,
+host, and optional port). Do not include an OAuth callback path. Local testing
+can use `http://localhost:3000`; deployed sites must use HTTPS. A missing or
+invalid setting disables only server-side guest document uploads; TXT and
+pasted text remain available. Requests from other or missing origins are rejected.
 
 The Gmail beta now offers Ask for summaries: enter a sender, topic, unread-email request, date phrase or Gmail search query and receive extractive summaries of up to ten matching messages, with links to their sources. Date phrases use rolling time windows. This is a limited natural-language parser, not a generative model. Google test-account restrictions remain unchanged.
 
