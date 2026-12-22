@@ -21,7 +21,7 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
    if(/\/messages\/(first|second)$/.test(url.pathname))return Response.json({payload:{mimeType:"text/plain",headers:[{name:"Subject",value:"Meeting"}],body:{data:Buffer.from("Please attend the project meeting tomorrow. Bring the project report.").toString("base64url")}}});
    throw new Error("Unexpected "+url);
  };
- const handler=createGmailHandler({clientId:"client",clientSecret:"secret",redirectUri:origin+"/auth/google/callback"},fetcher);
+ const handler=createGmailHandler({clientId:"client",clientSecret:"secret",redirectUri:origin+"/auth/google/callback"},fetcher,undefined,true);
  const server=createServer((req,res)=>void handler.handle(req,res,new URL(req.url,"http://localhost")));
  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
  const base="http://127.0.0.1:"+server.address().port;
@@ -41,6 +41,14 @@ test("authorized summary batches preserve Gmail page tokens and return per-email
    assert.equal(next.status,200);const result=await next.json();
    assert.equal(result.summaries[0].id,"second");assert.equal(result.nextPageToken,"");
    assert.ok(calls.some(u=>u.searchParams.get("pageToken")==="next"));
+   for(const request of ["what are important mails this week","what were the linkedin job alerts"]){
+     const start=await post("/gmail/chat-start",{q:request,aiConsent:"yes",zone:"Asia/Kolkata",mode:"browser",auto:"yes"},session);
+     assert.equal(start.status,200);const plan=await start.json();assert.equal(plan.fast,true);
+     const batch=await post("/gmail/summary-batch",{q:request,mode:"browser",zone:"Asia/Kolkata"},session);
+     assert.equal(batch.status,200);const result=await batch.json();
+     assert.equal(result.query,plan.query);assert.ok(result.summaries[0].bullets.length);
+     assert.ok(calls.some(u=>u.pathname.endsWith("/messages")&&u.searchParams.get("q")===plan.query));
+   }
    assert.ok(!calls.some(u=>u.pathname.endsWith("/send")));
  } finally{handler.close();await new Promise(resolve=>server.close(resolve));}
 });
@@ -50,4 +58,17 @@ test("simple mailbox requests use a calendar-day filter without model planning",
  assert.equal(simpleMailPlan("Summerize me all the mail today","Asia/Kolkata",now).query,"after:"+Date.parse("2026-12-21T18:30:00Z")/1000);
  assert.equal(simpleMailPlan("Summarize every unread email").query,"is:unread");
  assert.equal(simpleMailPlan("Summarize emails from my recruiter today"),null);
+});
+
+
+test("natural mailbox requests use real Gmail filters without model planning",()=>{
+ const now=new Date("2026-12-22T04:30:00Z");
+ const weekStart=Date.parse("2026-12-20T18:30:00Z")/1000;
+ const previousWeek=Date.parse("2026-12-13T18:30:00Z")/1000;
+ assert.equal(simpleMailPlan("what are important mails this week","Asia/Kolkata",now).query,"{is:important is:starred} after:"+weekStart);
+ assert.equal(simpleMailPlan("what were the linkedin job alerts","Asia/Kolkata",now).query,"from:linkedin.com {subject:job subject:jobs subject:alert}");
+ assert.equal(simpleMailPlan("Show me unread messages last week","Asia/Kolkata",now).query,"is:unread after:"+previousWeek+" before:"+weekStart);
+ assert.equal(simpleMailPlan("Find LinkedIn job alerts from the last 7 days","UTC",now).query,"from:linkedin.com {subject:job subject:jobs subject:alert} newer_than:7d");
+ assert.equal(simpleMailPlan("Find LinkedIn job alerts from last 7 days","UTC",now).query,"from:linkedin.com {subject:job subject:jobs subject:alert} newer_than:7d");
+ assert.equal(simpleMailPlan("What did my recruiter say about tomorrow?","UTC",now),null);
 });
