@@ -178,28 +178,51 @@ export function summaryMailQuery(input:string):string {
   return [unread?"is:unread":"",filter,date].filter(Boolean).join(" ")||"in:anywhere";
 }
 
-/** Only bypass AI planning for explicitly supported, unambiguous mailbox requests. */
+/** Resolve calendar dates in the user's time zone; Gmail accepts epoch-second search boundaries. */
+function mailDateFilter(when:string,zone:string,now:Date):string {
+  if(!when)return "";
+  let format:Intl.DateTimeFormat,weekday:Intl.DateTimeFormat;
+  try{format=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});weekday=new Intl.DateTimeFormat("en-US",{timeZone:zone,weekday:"short"});}
+  catch{format=new Intl.DateTimeFormat("en-CA",{timeZone:"UTC",year:"numeric",month:"2-digit",day:"2-digit"});weekday=new Intl.DateTimeFormat("en-US",{timeZone:"UTC",weekday:"short"});}
+  const day=(ms:number)=>format.format(new Date(ms));
+  const midnight=(end:number)=>{
+    const label=day(end);let lo=Math.floor(end/1000)-36*3600,hi=Math.floor(end/1000);
+    while(lo<hi){const mid=Math.floor((lo+hi)/2);if(day(mid*1000)===label)hi=mid;else lo=mid+1;}
+    return lo;
+  };
+  const today=midnight(now.getTime());
+  const previous=(seconds:number,days:number)=>{for(let i=0;i<days;i++)seconds=midnight(seconds*1000-1000);return seconds;};
+  const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].indexOf(weekday.format(now));
+  const monday=previous(today,Math.max(days,0));
+  if(when==="yesterday"||when==="yesterdays")return "after:"+previous(today,1)+" before:"+today;
+  if(when==="this week")return "after:"+monday;
+  if(when==="last week")return "after:"+previous(monday,7)+" before:"+monday;
+  if(/^(?:past|last) (?:7 days|seven days)$|^past week$/.test(when))return "newer_than:7d";
+  return "after:"+today;
+}
+
+/** Resolve common mailbox intents before asking a model to generate a search. */
 export function simpleMailPlan(input:string,zone="UTC",now=new Date()):{query:string;focus:string}|null{
-  let text=input.toLowerCase().trim().replace(/[’']/g,"").replace(/[?.!]$/,"").replace(/\b(?:summerize|summarise|summarize)\b/g,"summarize").replace(/\s+/g," ");
-  text=text.replace(/^(?:please )?/,"");
-  const match=text.match(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|what(?:s| is) in|show me) (?:all |every |the |my )*(?:(todays|yesterdays) )?(?:(unread) )?(e-?mails?|mails?|messages?|inbox)(?: (?:i received )?(today|yesterday))?$/);
-  if(!match)return null;
-  const when=match[1]||match[4]||"";
-  let query=[match[2]?"is:unread":"",match[3]==="inbox"?"in:inbox":""].filter(Boolean).join(" ");
-  if(when){
-    let format:Intl.DateTimeFormat;
-    try{format=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});}catch{format=new Intl.DateTimeFormat("en-CA",{timeZone:"UTC",year:"numeric",month:"2-digit",day:"2-digit"});}
-    const day=(ms:number)=>format.format(new Date(ms));
-    const midnight=(end:number)=>{
-      const label=day(end);let lo=Math.floor(end/1000)-36*3600,hi=Math.floor(end/1000);
-      while(lo<hi){const mid=Math.floor((lo+hi)/2);if(day(mid*1000)===label)hi=mid;else lo=mid+1;}
-      return lo;
-    };
-    const today=midnight(now.getTime());
-    const start=when.startsWith("yesterday")?midnight(today*1000-1000):today;
-    query=[query,"after:"+start,when.startsWith("yesterday")?"before:"+today:""].filter(Boolean).join(" ");
+  let request=input.toLowerCase().trim().replace(/[’']/g,"").replace(/[?.!]+$/,"").replace(/\b(?:summerize|summarise|summarize)\b/g,"summarize").replace(/\s+/g," ");
+  request=request.replace(/^(?:please )/,"").replace(/^(?:can|could|would) you /,"");
+  const date=request.match(/\b(today|yesterday|this week|last week|past week|(?:last|past) (?:7|seven) days)$/);
+  const when=date?.[1]||"";
+  const body=(date?request.slice(0,date.index):request).trim().replace(/\s+(?:from|in|during|over|for)(?: the)?$/,"");
+  const intent=body.replace(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|tell me|what(?:s| is) in|what (?:are|were|is|was)|show(?: me)?|find(?: me)?|list(?: me)?|give me|which(?: are| were)?) /,"").replace(/^(?:(?:all|every|the|my|any|recent|latest) )+/,"").trim();
+  const dateQuery=mailDateFilter(when,zone,now);
+  const join=(...parts:string[])=>parts.filter(Boolean).join(" ");
+  if(/^(?:(?:linkedin )?(?:job alerts?|job alert e-?mails?) (?:from linkedin)|linkedin (?:job alerts?|job alert e-?mails?|job notifications?|jobs?|job e-?mails?))$/.test(intent)){
+    return {query:join("from:linkedin.com {subject:job subject:jobs subject:alert}",dateQuery),focus:"LinkedIn job alert subjects, roles, employers and locations where provided"};
   }
-  return {query,focus:"Key points, actions, dates"};
+  if(/^(?:important|priority|starred|unread)(?: (?:e-?mails?|mails?|messages?))?$/.test(intent)){
+    const flag=intent.split(" ")[0];
+    const filter=flag==="important"||flag==="priority"?"{is:important is:starred}":flag==="starred"?"is:starred":"is:unread";
+    return {query:join(filter,dateQuery),focus:flag==="important"||flag==="priority"?"Gmail-marked important or starred messages, key actions and dates":"Key points, actions, dates"};
+  }
+  const match=request.match(/^(?:summarize(?: me)?|tell me (?:what(?:s| is) in|about)|what(?:s| is) in|show me) (?:all |every |the |my )*(?:(todays|yesterdays) )?(?:(unread) )?(e-?mails?|mails?|messages?|inbox)(?: (?:i received )?(today|yesterday|this week|last week|past week|(?:last|past) (?:7|seven) days))?$/);
+  if(match)return {query:join(match[2]?"is:unread":"",match[3]==="inbox"?"in:inbox":"",mailDateFilter(match[1]||match[4]||"",zone,now)),focus:"Key points, actions, dates"};
+  if(/^(?:e-?mails?|mails?|messages?|inbox)$/.test(intent))return {query:join(intent==="inbox"?"in:inbox":"",dateQuery),focus:"Key points, actions, dates"};
+  return null;
 }
 
 export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = fetch, emailModel=createEmailModel(), browserMode=process.env.EMAIL_MODEL_PROVIDER==="browser") {
@@ -484,7 +507,7 @@ export function createGmailHandler(config: OAuthConfig, fetcher: typeof fetch = 
         const auto=browser&&data.get("auto")==="yes"&&!data.has("query");
         if(auto&&!plan){session.aiRun=undefined;reply(200,{ok:true,needsModel:true});return true;}
         const fast=Boolean(auto&&plan);
-        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?request:"",pages:0,zone,browser,fast};reply(200,{ok:true,fast});return true;
+        session.aiRun={request,query:browser?(plan?.query??proposed):"",focus:browser?(plan?.focus??request):"",pages:0,zone,browser,fast};reply(200,{ok:true,fast,focus:plan?.focus,query:browser?(plan?.query??proposed):undefined});return true;
       }else if(path==="/gmail/agent"&&req.method==="GET"){page(res,200,nav(session)+aiWelcome(session));}
       else if(path==="/gmail/summary-batch"&&req.method==="POST"){
         await summaryBatch(req,res,session);
