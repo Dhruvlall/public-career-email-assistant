@@ -19,7 +19,7 @@ async function json(schema:object,instructions:string,input:unknown,max_tokens:n
  try{return JSON.parse(c.message.content);}catch{throw Error("Qwen returned an unreadable response. Try again.");}
 }
 export async function planQwen(request:string,zone:string){
- const p=await json(PLAN,"Create a valid Gmail search query for the user's read-only mailbox question. Use only relevant Gmail search keywords and filters. Return empty query for all ordinary mail. Never include spam or trash unless explicitly requested. Do not send or change emails. Return JSON.",{request,date:new Date().toLocaleDateString("en-CA",{timeZone:zone})},128);
+ const p=await json(PLAN,"Create a valid Gmail search query for the user's read-only mailbox question. Return Gmail syntax, not the natural-language question. Omit question words and filler (what, were, emails, tell me). Use only relevant sender, subject, keyword and date filters; do not invent an extra restriction. For LinkedIn job alerts use from:linkedin.com {subject:job subject:jobs subject:alert}. For important email use {is:important is:starred}. Return empty query for all ordinary mail. Never include spam or trash unless explicitly requested. Do not send or change emails. Return JSON.",{request,date:new Date().toLocaleDateString("en-CA",{timeZone:zone})},128);
  if(typeof p.query!=="string"||p.query.length>300||/[\x00-\x1f]/.test(p.query))throw Error("Qwen could not create a Gmail search filter.");
  return p.query;
 }
