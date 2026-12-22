@@ -4,7 +4,7 @@ const layout=(title:string,content:string)=>`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · MOT AI</title>${brandIcon}
 <style>
 :root{color-scheme:light;--ink:#152d31;--muted:#526866;--accent:#176b59;--line:#d9e3dd}*{box-sizing:border-box}body{margin:0;background:#f3f7f3;color:var(--ink);font:16px/1.65 system-ui,sans-serif}header{background:white;border-bottom:1px solid var(--line)}.shell{max-width:860px;margin:auto;padding:18px 24px}.brand{font-weight:800;letter-spacing:-.035em;color:var(--ink);text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}main{padding-top:34px!important;padding-bottom:38px!important}h1{font-size:clamp(2rem,5vw,3rem);letter-spacing:-.045em;line-height:1.15;margin:0 0 12px}h2{font-size:1.28rem;letter-spacing:-.02em;margin:0 0 10px}p{margin:0 0 12px}section{background:white;border:1px solid var(--line);border-radius:12px;padding:22px;margin:14px 0}a{color:var(--accent);font-weight:650;overflow-wrap:anywhere}li+li{margin-top:9px}ul{padding-left:23px}.muted{color:var(--muted)}.notice{background:#e5eee9;border-left:4px solid var(--accent);padding:14px 16px;border-radius:6px;margin:18px 0}.foot{border-top:1px solid var(--line);font-size:.9rem;color:var(--muted)}.links{display:flex;gap:18px;flex-wrap:wrap}a:focus-visible{outline:3px solid #90cabb;outline-offset:3px}@media(max-width:550px){.shell{padding-left:16px;padding-right:16px}section{padding:17px}}
-${brandStyles}</style></head><body><header><div class="shell top">${brandMarkup}<a href="/account">My account</a></div></header><main class="shell">${content}</main><footer class="foot"><div class="shell links"><a href="/">Workspace</a><a href="/privacy">Privacy</a><a href="/terms">Beta terms</a><a href="/account">Account controls</a></div></footer></body></html>`;
+${brandStyles}</style></head><body><header><div class="shell top">${brandMarkup}<a href="/account">My account</a></div></header><main class="shell">${content}</main><footer class="foot"><div class="shell links"><a href="/">Workspace</a><a href="/privacy">Privacy</a><a href="/terms">Beta terms</a><a href="/support">Support</a><a href="/account">Account controls</a></div></footer></body></html>`;
 
 export const privacyPage=layout("Privacy notice",`
 <h1>Privacy notice</h1>
@@ -41,7 +41,7 @@ export const privacyPage=layout("Privacy notice",`
 <li><a href="https://myaccount.google.com/connections" rel="noreferrer">Google account permissions</a>: revoke this application's Google authorization. This stops future authorized API access; it does not delete messages from Gmail or automatically delete the stored workspace account.</li>
 <li>Guest tools: use the Clear buttons to discard text and generated results. The app does not intentionally persist guest inputs to browser storage.</li>
 </ul>
-<p>During the beta, use the account and Google permission controls above for privacy and deletion. A dedicated public project support contact has not yet been configured. No private personal contact details are published here.</p>
+<p>For general technical support, visit the <a href="/support">MOT AI support page</a>. The public issue tracker is not suitable for privacy or account-specific requests. Use the account and Google permission controls above for account deletion and revocation. A private support channel for other privacy requests has not yet been configured.</p>
 </section>
 <section><h2>Updates</h2><p>If this application changes the Google permissions requested or the ways it uses Google user data, this notice will be updated and any required new consent will be requested before those changes are used.</p></section>
 <p><a href="/terms">Read the beta usage terms</a></p>
@@ -58,5 +58,12 @@ export const termsPage=layout("Beta terms",`
 <p><a href="/">Return to the workspace</a></p>
 `);
 
-export const policyPages:Readonly<Record<string,string>>=Object.freeze({"/privacy":privacyPage,"/terms":termsPage});
+export const supportPage=layout("Support",`
+<h1>MOT AI support</h1>
+<p class="muted">Public beta · Technical help</p>
+<section><h2>General technical questions and bug reports</h2><p>For non-sensitive issues with résumé matching, job-search planning, pasted-text summaries or recruiter drafts, use the public project issue tracker. Describe the feature, what you expected, what happened, and how to reproduce the issue using fictional or redacted examples.</p><p><a href="https://github.com/Dhruvlall/public-career-email-assistant/issues" rel="noreferrer">Open the MOT AI issue tracker</a></p><div class="notice"><strong>Public reports:</strong> GitHub issues can be viewed by other people. Never include real résumés, mailbox content, screenshots with private details, account identifiers, credentials, tokens, or private information about anyone.</div></section>
+<section><h2>Account and privacy controls</h2><p>Use <a href="/account">My account</a> to manage or delete your workspace account. To disconnect an authorized Gmail test session, use <a href="/gmail">Gmail connection</a> or revoke access in <a href="https://myaccount.google.com/connections" rel="noreferrer">Google account permissions</a>. Do not post account-specific or privacy requests in public issues. A dedicated private support channel is not yet available.</p><p>Read the <a href="/privacy">privacy notice</a> and <a href="/terms">beta usage terms</a> for details.</p></section>
+`);
+
+export const policyPages:Readonly<Record<string,string>>=Object.freeze({"/privacy":privacyPage,"/terms":termsPage,"/support":supportPage});
 
