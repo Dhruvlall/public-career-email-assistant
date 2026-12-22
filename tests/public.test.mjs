@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
+import {createHash} from "node:crypto";
 import {createGuestApi} from "../dist/guest-api.js";
 import {handlePublic,verifiedHomepage,jobResultsPage,validJobSearchEngineId} from "../dist/public-page.js";
 import {matchJob,summarizeEmail} from "../dist/analysis.js";
@@ -153,6 +154,13 @@ test("embedded job search is opt-in, validated and explicitly disabled until con
     assert.match(html,/https:\/\/cse\.google\.com\/cse\.js\?cx=example_engine%3A123456789/);
     assert.match(html,/class="gcse-searchresults-only"/);
     assert.match(html,/data-safeSearch="active"/);
+    assert.match(html,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+    assert.match(html,/job-view-link/);
+    assert.match(html,/job-results-height/);
+    const script=html.match(/<script>([\s\S]+?)<\/script>/)?.[1];
+    assert.ok(script);
+    assert.ok(csp.includes("'sha256-"+createHash("sha256").update(script).digest("base64")+"'"));
+    assert.doesNotMatch(csp,/script-src[^;]*'unsafe-inline'/);
     assert.doesNotMatch(html,/alert\(1\)/);
     assert.equal((await fetch(base+"/job-search-results",{method:"POST",body:"private data"})).status,405);
   }finally{
