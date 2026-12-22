@@ -4,7 +4,7 @@ import {createServer} from "node:http";
 import {createHash} from "node:crypto";
 import {createGuestApi} from "../dist/guest-api.js";
 import {handlePublic,verifiedHomepage,jobResultsPage,validJobSearchEngineId} from "../dist/public-page.js";
-import {matchJob,summarizeEmail} from "../dist/analysis.js";
+import {matchJob,summarizeEmail,buildLinkedInJobSearch,JOB_EXPERIENCE_FILTERS} from "../dist/analysis.js";
 
 test("guest workspace is public with explicit assets and authorized Gmail chat",async()=>{
   const server=createServer((req,res)=>{
@@ -19,7 +19,7 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     assert.match(response.headers.get("content-security-policy"),/form-action 'self' https:\/\/accounts\.google\.com;/);
     assert.equal(response.headers.get("set-cookie"),null);
     const page=await response.text();
-    for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume","preferred-role","job-location","find-jobs"])assert.match(page,new RegExp('id="'+id+'"'));
+    for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume","preferred-role","job-location","job-experience","find-jobs"])assert.match(page,new RegExp('id="'+id+'"'));
     assert.match(page,/Find jobs that match your résumé/);
     assert.match(page,/Find LinkedIn jobs/);
     assert.match(page,/Compare a specific job description \(optional\)/);
@@ -50,6 +50,11 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     assert.match(code,/fetch\("\/api\/resume-text"/);
     assert.match(code,/recommendLinkedInRoles/);
     assert.match(code,/linkedinJobSearchUrl/);
+    assert.match(code,/buildLinkedInJobSearch/);
+    for(const id of ["result-role-filter","result-location-filter","result-experience-filter"])assert.match(code,new RegExp(id));
+    assert.match(code,/Apply filters/);
+    assert.match(code,/Reset filters/);
+    assert.match(page,/option value="3-5">3–5 years/);
     assert.match(code,/job-search-results/);
     assert.match(code,/sandbox\.add\(\s*"allow-scripts",\s*"allow-popups",\s*"allow-popups-to-escape-sandbox"\s*\)/);
     assert.doesNotMatch(code,/allow-same-origin/);
@@ -167,4 +172,22 @@ test("embedded job search is opt-in, validated and explicitly disabled until con
     if(previous===undefined)delete process.env.LINKEDIN_SEARCH_ENGINE_ID;else process.env.LINKEDIN_SEARCH_ENGINE_ID=previous;
     await new Promise(resolve=>server.close(resolve));
   }
+});
+
+test("job search filters use validated role, location and selected experience wording",()=>{
+  const any=buildLinkedInJobSearch("ServiceNow Developer","India","any");
+  assert.equal(any.query,"ServiceNow Developer India");
+  const filtered=buildLinkedInJobSearch("Data Scientist","Gurugram","3-5");
+  assert.equal(filtered.role,"Data Scientist");
+  assert.equal(filtered.location,"Gurugram");
+  assert.equal(filtered.experienceLabel,"3–5 years");
+  assert.match(filtered.query,/^Data Scientist Gurugram /);
+  assert.match(filtered.query,/"3 years" OR "4 years" OR "5 years"/);
+  assert.equal(new URL(filtered.url).searchParams.get("location"),"Gurugram");
+  assert.notEqual(buildLinkedInJobSearch("Data Scientist","Gurugram","0-2").query,filtered.query);
+  assert.equal(buildLinkedInJobSearch("","Gurugram","3-5"),null);
+  assert.equal(buildLinkedInJobSearch("user@example.com","India","any"),null);
+  assert.equal(buildLinkedInJobSearch("Analyst","https://example.com","any"),null);
+  assert.equal(buildLinkedInJobSearch("Analyst","India","unknown"),null);
+  for(const filter of JOB_EXPERIENCE_FILTERS)assert.ok(buildLinkedInJobSearch("Software Engineer","",filter.id));
 });
