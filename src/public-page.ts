@@ -40,7 +40,7 @@ export const homepage = `<!doctype html>
 <p class="note">Pasted résumé text and job matching stay in your browser. PDF and DOCX extraction happens on the server when you select a document; read our privacy notice. Matching uses visible text and recognized skill terms; AI email chat requires a connected Gmail account and explicit consent. Jobs are not verified live vacancies. Review results against the original source.</p>
 <noscript><p class="error">Enable JavaScript to use the local guest tools.</p></noscript>
 </main><footer class="footer"><div class="shell"><span>Career &amp; Email Assistant · Public guest preview</span><a href="/privacy">Privacy notice</a><a href="/terms">Beta terms</a></div></footer>
-<script type="module" src="/assets/public-ui.js"></script><script type="module" src="/assets/inline-email-chat.js"></script></body></html>`;
+<script type="module" src="/assets/public-ui.js"></script><script type="module" src="/assets/inline-email-chat.js?v=3"></script></body></html>`;
 
 // Google Search Console's site-owner tag is intentionally public. Allow only
 // its expected token alphabet; never interpolate arbitrary environment values.
