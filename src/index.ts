@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { handlePublic } from "./public-page.js";
 import {createGuestApi} from "./guest-api.js";
 import { createAccountsHandler, makeAccountStore } from "./accounts.js";
 import { matchJob, summarizeEmail } from "./career.js";
+import { buildLinkedInJobSearch, recommendLinkedInRoles } from "./analysis.js";
 
 const port = Number(process.env.PORT ?? 3000);
 const bearerToken = process.env.MCP_BEARER_TOKEN;
@@ -17,16 +18,16 @@ if (!bearerToken || bearerToken.length < 32) {
 
 function createMcpServer() {
   const server = new McpServer({
-    name: "Public Career & Email Assistant",
-    version: "0.1.0"
+    name: "MOT AI · Career & Email Assistant",
+    version: "0.2.0"
   });
 
   server.tool(
     "health_check",
-    "Check whether the Career & Email Assistant MCP service is running.",
+    "Check whether the MOT AI MCP service is running.",
     {},
     async () => ({
-      content: [{ type: "text", text: JSON.stringify({ status: "ok", service: "career-email-assistant" }) }]
+      content: [{ type: "text", text: JSON.stringify({ status: "ok", service: "career-email-assistant", brand: "MOT AI" }) }]
     })
   );
 
@@ -56,7 +57,7 @@ function createMcpServer() {
 
   server.tool(
     "summarize_email_text",
-    "Summarize email text provided by the authenticated user. Do not submit passwords, one-time codes, or highly sensitive information.",
+    "Summarize email text supplied by the user. No inbox access. Do not submit passwords, one-time codes, or highly sensitive information.",
     {
       email_text: z.string().min(10).max(30000),
       subject: z.string().max(500).optional()
@@ -113,6 +114,45 @@ Best regards,
     }
   );
 
+  // These tools use public, account-independent data only. No access to
+  // website sessions, OAuth credentials, databases or Gmail is provided.
+  server.tool(
+    "get_mot_ai_website",
+    "Get the MOT AI website and its available features. The connected Gmail beta requires separate website sign-in.",
+    {},
+    async () => ({content:[{type:"text",text:JSON.stringify({
+      website:"https://career-email-assistant-api-production.up.railway.app/",
+      privacy:"https://career-email-assistant-api-production.up.railway.app/privacy",
+      features:["Resume-based role recommendations","LinkedIn indexed search links","Resume-to-job comparisons","Supplied email-text summaries","Recruiter email drafts"],
+      gmail:"Open the website and connect an authorized Google test account. The MCP tools cannot read or send Gmail."
+    })}]})
+  );
+  server.tool(
+    "prepare_linkedin_search",
+    "Prepare LinkedIn job-search links based on a supplied resume or preferred role, optional location and experience. Returns search links, not fetched or verified vacancies.",
+    {
+      resume_text:z.string().max(50000).optional(),
+      preferred_role:z.string().max(100).optional(),
+      location:z.string().max(100).optional(),
+      experience:z.enum(["any","internship","0-2","3-5","6-10","10-plus"]).default("any")
+    },
+    async ({resume_text,preferred_role,location,experience})=>{
+      const role=preferred_role?.trim()??"",place=location?.trim()??"";
+      const profile=recommendLinkedInRoles(resume_text??"",role);
+      const searches=profile.roles.flatMap(r=>{
+        const search=buildLinkedInJobSearch(r.title,place,experience);
+        if(!search)return [];
+        const indexed=new URL("https://career-email-assistant-api-production.up.railway.app/job-search-results");
+        indexed.searchParams.set("q",search.query);
+        return [{role:search.role,location:search.location,experience:search.experienceLabel,basis:r.basis,matched_skills:r.evidence,website_results:indexed.href,linkedin_search:search.url}];
+      });
+      return {content:[{type:"text",text:JSON.stringify({
+        searches,stated_experience:profile.experience,skills:profile.skills,
+        note:searches.length?"Review the suggested role and location before opening a link. Opening the MOT AI results page uses Google-indexed listings; results can include ads or expired listings. Check the original posting. The experience filter is an indexed-text query, not verified job requirements.":"Enter a valid role title or provide a resume excerpt with relevant skills and role titles."
+      })}]};
+    }
+  );
+
   return server;
 }
 
@@ -127,6 +167,26 @@ const guestApi=createGuestApi(publicOrigin);
 const gmailHandler = createGmailHandler(googleConfig);
 const accountsHandler = createAccountsHandler(googleConfig, process.env.DATABASE_URL?makeAccountStore(process.env.DATABASE_URL):undefined, gmailHandler.clearSession);
 
+// The public connector has the same bounded text-only functions as the
+// guest website. It never accesses private sessions or Gmail. The original
+// protected MCP endpoint remains protected. Bound aggregate resource use.
+let guestWindow=0,guestRequests=0,guestActive=0;
+const maxGuestBody=1024*1024;
+function guestError(res:ServerResponse,status:number,message:string){
+  if(res.destroyed||res.headersSent)return;
+  res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store",...(status===429?{"Retry-After":"60"}:{})});
+  res.end(JSON.stringify({jsonrpc:"2.0",id:null,error:{code:-32000,message}}));
+}
+async function publicMcpBody(req:IncomingMessage):Promise<unknown>{
+  const chunks:Buffer[]=[];let total=0;
+  for await(const chunk of req){
+    const b=Buffer.isBuffer(chunk)?chunk:Buffer.from(chunk);
+    total+=b.length;
+    if(total>maxGuestBody)throw new Error("Request too large");
+    chunks.push(b);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
 const httpServer = createServer(async (req, res) => {
   const requestUrl = new URL(req.url ?? "/", "http://localhost");
   const pathname = requestUrl.pathname.replace(/\/+$/, "") || "/";
@@ -145,14 +205,15 @@ const httpServer = createServer(async (req, res) => {
   if (await accountsHandler.handle(req, res, requestUrl)) return;
   if (await gmailHandler.handle(req, res, requestUrl)) return;
 
-  if (pathname !== "/mcp") {
+  const guestMcp=pathname==="/mcp/guest";
+  if (pathname !== "/mcp" && !guestMcp) {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "Not found" }));
     return;
   }
 
   const auth = req.headers.authorization ?? "";
-  if (auth !== `Bearer ${bearerToken}`) {
+  if (!guestMcp && auth !== `Bearer ${bearerToken}`) {
     res.writeHead(401, { "content-type": "application/json", "www-authenticate": "Bearer" });
     res.end(JSON.stringify({ error: "Unauthorized" }));
     return;
@@ -162,6 +223,24 @@ const httpServer = createServer(async (req, res) => {
     res.writeHead(405);
     res.end("Method not allowed");
     return;
+  }
+
+  let body:unknown=undefined;
+  if(guestMcp){
+    if(req.method!=="POST"){res.writeHead(405,{"Allow":"POST","Cache-Control":"no-store"});res.end();return;}
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]??"")){guestError(res,415,"Use application/json.");return;}
+    const length=Number(req.headers["content-length"]??0);
+    if(!Number.isSafeInteger(length)||length<0||length>maxGuestBody){guestError(res,413,"Request too large.");return;}
+    const now=Date.now();if(now-guestWindow>=60_000){guestWindow=now;guestRequests=0;}
+    if(guestRequests>=120||guestActive>=8){guestError(res,429,"MOT AI is busy. Please retry shortly.");return;}
+    guestRequests++;guestActive++;
+    let released=false;
+    const release=()=>{if(!released){released=true;guestActive--;}};
+    res.once("close",release);res.once("finish",release);
+    const timer=setTimeout(()=>req.destroy(),15000);timer.unref();
+    try{body=await publicMcpBody(req);}
+    catch{guestError(res,400,"Invalid or oversized JSON body.");release();return;}
+    finally{clearTimeout(timer);}
   }
 
   const transport = new StreamableHTTPServerTransport({
@@ -177,9 +256,9 @@ const httpServer = createServer(async (req, res) => {
 
   try {
     await mcp.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, body);
   } catch (error) {
-    console.error("MCP request failed", error);
+    console.error("MCP request failed", guestMcp?"Guest protocol error":error);
     if (!res.headersSent) {
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "Internal server error" }));
