@@ -18,7 +18,11 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     assert.match(response.headers.get("content-security-policy"),/form-action 'self' https:\/\/accounts\.google\.com;/);
     assert.equal(response.headers.get("set-cookie"),null);
     const page=await response.text();
-    for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume"])assert.match(page,new RegExp('id="'+id+'"'));
+    for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume","preferred-role","job-location","find-jobs"])assert.match(page,new RegExp('id="'+id+'"'));
+    assert.match(page,/Find jobs that match your résumé/);
+    assert.match(page,/Find jobs on LinkedIn/);
+    assert.match(page,/Compare a specific job description \(optional\)/);
+    assert.doesNotMatch(page,/<textarea id="jobs"[^>]*\brequired\b/);
     assert.match(page,/href="\/gmail"/);
     assert.match(page,/href="\/privacy"/);
     assert.match(page,/href="\/terms"/);
@@ -43,6 +47,8 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     assert.match(code,/\.textContent/);
     assert.doesNotMatch(code,/\b(localStorage|sessionStorage|XMLHttpRequest)\b/);
     assert.match(code,/fetch\("\/api\/resume-text"/);
+    assert.match(code,/recommendLinkedInRoles/);
+    assert.match(code,/linkedinJobSearchUrl/);
     assert.equal((code.match(/\bfetch\(/g)||[]).length,1);
     assert.match(page,/id="chat-thread"/);
     assert.match(page,/id="chat-input"/);
