@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createServer} from "node:http";
 import {createGuestApi} from "../dist/guest-api.js";
-import {handlePublic,verifiedHomepage} from "../dist/public-page.js";
+import {handlePublic,verifiedHomepage,jobResultsPage,validJobSearchEngineId} from "../dist/public-page.js";
 import {matchJob,summarizeEmail} from "../dist/analysis.js";
 
 test("guest workspace is public with explicit assets and authorized Gmail chat",async()=>{
@@ -20,7 +20,7 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     const page=await response.text();
     for(const id of ["match-form","summary-form","draft-form","resume-file","load-resume","preferred-role","job-location","find-jobs"])assert.match(page,new RegExp('id="'+id+'"'));
     assert.match(page,/Find jobs that match your résumé/);
-    assert.match(page,/Find jobs on LinkedIn/);
+    assert.match(page,/Find LinkedIn jobs/);
     assert.match(page,/Compare a specific job description \(optional\)/);
     assert.doesNotMatch(page,/<textarea id="jobs"[^>]*\brequired\b/);
     assert.match(page,/href="\/gmail"/);
@@ -49,6 +49,10 @@ test("guest workspace is public with explicit assets and authorized Gmail chat",
     assert.match(code,/fetch\("\/api\/resume-text"/);
     assert.match(code,/recommendLinkedInRoles/);
     assert.match(code,/linkedinJobSearchUrl/);
+    assert.match(code,/job-search-results/);
+    assert.match(code,/sandbox\.add\(\s*"allow-scripts",\s*"allow-popups",\s*"allow-popups-to-escape-sandbox"\s*\)/);
+    assert.doesNotMatch(code,/allow-same-origin/);
+    assert.match(response.headers.get("content-security-policy"),/frame-src 'self'/);
     assert.equal((code.match(/\bfetch\(/g)||[]).length,1);
     assert.match(page,/id="chat-thread"/);
     assert.match(page,/id="chat-input"/);
@@ -117,4 +121,42 @@ test("guest PDF extraction accepts actual PDF bytes with same-origin POST only",
     assert.equal(parsed.limited,false);
     assert.equal((await fetch(route,{method:"POST",headers:{origin,"Content-Type":"application/pdf"},body:"invalid PDF"})).status,400);
   }finally{await new Promise(r=>server.close(r));}
+});
+
+test("embedded job search is opt-in, validated and explicitly disabled until configured",async()=>{
+  const previous=process.env.LINKEDIN_SEARCH_ENGINE_ID;
+  const server=createServer((req,res)=>{
+    if(!handlePublic(req,res,new URL(req.url,"http://localhost").pathname)){res.statusCode=404;res.end();}
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const base="http://127.0.0.1:"+server.address().port;
+  try{
+    delete process.env.LINKEDIN_SEARCH_ENGINE_ID;
+    assert.match(verifiedHomepage("",""),/name="job-search-enabled" content="false"/);
+    assert.equal((await fetch(base+"/job-search-results?q=python")).status,503);
+    assert.equal(jobResultsPage('bad"><script>alert(1)</script>'),null);
+    const id="example_engine:123456789";
+    assert.ok(validJobSearchEngineId(id));
+    process.env.LINKEDIN_SEARCH_ENGINE_ID=id;
+    assert.match(await (await fetch(base+"/")).text(),/name="job-search-enabled" content="true"/);
+    const response=await fetch(base+"/job-search-results?q="+encodeURIComponent("<script>alert(1)</script>"));
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get("x-frame-options"),"SAMEORIGIN");
+    assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+    assert.equal(response.headers.get("set-cookie"),null);
+    const csp=response.headers.get("content-security-policy");
+    assert.match(csp,/sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox/);
+    assert.doesNotMatch(csp,/allow-same-origin/);
+    assert.match(csp,/frame-ancestors 'self'/);
+    assert.match(csp,/form-action 'none'/);
+    const html=await response.text();
+    assert.match(html,/https:\/\/cse\.google\.com\/cse\.js\?cx=example_engine%3A123456789/);
+    assert.match(html,/class="gcse-searchresults-only"/);
+    assert.match(html,/data-safeSearch="active"/);
+    assert.doesNotMatch(html,/alert\(1\)/);
+    assert.equal((await fetch(base+"/job-search-results",{method:"POST",body:"private data"})).status,405);
+  }finally{
+    if(previous===undefined)delete process.env.LINKEDIN_SEARCH_ENGINE_ID;else process.env.LINKEDIN_SEARCH_ENGINE_ID=previous;
+    await new Promise(resolve=>server.close(resolve));
+  }
 });
