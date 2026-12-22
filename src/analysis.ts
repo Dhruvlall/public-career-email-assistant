@@ -260,3 +260,26 @@ export function linkedinJobSearchUrl(role:string,location=""){
   if(place&&!CONTACT.test(place))url.searchParams.set("location",place);
   return url.href;
 }
+
+/** Experience filters use indexed wording, not a verified LinkedIn seniority field. */
+export const JOB_EXPERIENCE_FILTERS = [
+  {id:"any",label:"Any experience",terms:[]},
+  {id:"internship",label:"Internship / fresher",terms:["internship","intern","fresher","trainee","graduate","no experience"]},
+  {id:"0-2",label:"0–2 years",terms:["0-2 years","0 to 2 years","1 year","2 years","entry level","fresher","junior"]},
+  {id:"3-5",label:"3–5 years",terms:["3-5 years","3 to 5 years","3 years","4 years","5 years"]},
+  {id:"6-10",label:"6–10 years",terms:["6-10 years","6 to 10 years","6 years","7 years","8 years","9 years","10 years"]},
+  {id:"10-plus",label:"10+ years",terms:["10+ years","10 years","11 years","12 years","15 years","20 years","25 years"]}
+] as const;
+
+export function buildLinkedInJobSearch(role:string,location="",experience="any"){
+  const url=linkedinJobSearchUrl(role,location);
+  const filter=JOB_EXPERIENCE_FILTERS.find(item=>item.id===experience);
+  if(!url||!filter)return null;
+  const terms=new URL(url).searchParams;
+  const keywords=terms.get("keywords")??"";
+  const place=terms.get("location")??"";
+  const base=[keywords,place].filter(Boolean).join(" ");
+  // Keep the engine's LinkedIn-only URL restriction and add phrase alternatives.
+  const query=filter.terms.length?base+" ("+filter.terms.map(term=>'"'+term+'"').join(" OR ")+")":base;
+  return {url,query,role:keywords,location:place,experience:filter.id,experienceLabel:filter.label};
+}
