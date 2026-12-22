@@ -1,4 +1,4 @@
-import { matchJob, recommendLinkedInRoles, linkedinJobSearchUrl } from "./analysis.js";
+import { matchJob, recommendLinkedInRoles, linkedinJobSearchUrl, JOB_EXPERIENCE_FILTERS, buildLinkedInJobSearch } from "./analysis.js";
 
 const element = <T extends HTMLElement>(id:string) => document.getElementById(id) as T;
 const value = (id:string) => element<HTMLInputElement|HTMLTextAreaElement>(id).value.trim();
@@ -91,7 +91,7 @@ window.addEventListener("message",event=>{
 });
 const embeddedSearchEnabled=document.querySelector('meta[name="job-search-enabled"]')?.getAttribute("content")==="true";
 function renderJobSearches(showValidation=false,startSearch=false):string|null{
-  const resume=value("resume"),preferred=value("preferred-role"),location=value("job-location");
+  const resume=value("resume"),preferred=value("preferred-role"),location=value("job-location"),experience=element<HTMLSelectElement>("job-experience").value;
   if(resume.length<30||resume.length>50000){
     if(showValidation)add(result("match-result"),"p","Upload a readable résumé or paste at least 30 characters of résumé text. No job descriptions are required.");
     else clear("match-result");
@@ -116,25 +116,57 @@ function renderJobSearches(showValidation=false,startSearch=false):string|null{
   const heading=add(top,"h3","Matching LinkedIn postings");
   const liveLink=add(top,"a","Open live search ↗") as HTMLAnchorElement;
   liveLink.className="live-search";liveLink.href=valid[0].url;liveLink.target="_blank";liveLink.rel="noopener noreferrer";
-  const instructions=add(panel,"p",embeddedSearchEnabled?"Choose a role below or select Find LinkedIn jobs to search.":"Embedded listings are not yet configured. You can still open the live LinkedIn search below.");
+  const filters=add(panel,"form","") as HTMLFormElement;filters.className="job-filterbar";filters.setAttribute("aria-label","Filter LinkedIn job postings");filters.autocomplete="off";
+  function field(label:string,id:string,tag:"input"|"select"){
+    const wrap=add(filters,"div","");
+    const lab=add(wrap,"label",label) as HTMLLabelElement;lab.htmlFor=id;
+    const input=document.createElement(tag);input.id=id;wrap.append(input);return input;
+  }
+  const filterRole=field("Job role","result-role-filter","input") as HTMLInputElement;
+  filterRole.maxLength=100;filterRole.required=true;filterRole.placeholder="e.g. ServiceNow Developer";filterRole.value=valid[0].title;
+  const choices=document.createElement("datalist");choices.id="result-role-suggestions";
+  for(const role of valid){const option=document.createElement("option");option.value=role.title;choices.append(option);}
+  filters.append(choices);filterRole.setAttribute("list",choices.id);
+  const filterLocation=field("Location","result-location-filter","input") as HTMLInputElement;
+  filterLocation.maxLength=100;filterLocation.placeholder="Any city or region";filterLocation.value=location;
+  const filterExperience=field("Experience","result-experience-filter","select") as HTMLSelectElement;
+  for(const item of JOB_EXPERIENCE_FILTERS){const option=document.createElement("option");option.value=item.id;option.textContent=item.label;filterExperience.append(option);}
+  filterExperience.value=experience;
+  const actions=add(filters,"div","");actions.className="job-filter-actions";
+  const resetFilters=add(actions,"button","Reset filters") as HTMLButtonElement;resetFilters.type="button";resetFilters.className="secondary";
+  const applyFilters=add(actions,"button","Apply filters") as HTMLButtonElement;applyFilters.type="submit";
+  const error=add(panel,"p","");error.className="job-filter-status";error.setAttribute("role","status");
+  const summary=add(panel,"div","");summary.className="job-filter-summary";summary.setAttribute("aria-label","Applied filters");
+  const instructions=add(panel,"p",embeddedSearchEnabled?"Choose filters and apply them, or select a recommended role.":"Embedded listings are not yet configured. You can still open the live LinkedIn search above.");
   instructions.className="subtle";
-  const show=(role:typeof valid[number])=>{
-    heading.textContent="Matching LinkedIn postings · "+role.title;
-    liveLink.href=role.url;
+  const show=()=>{
+    const search=buildLinkedInJobSearch(filterRole.value,filterLocation.value,filterExperience.value);
+    if(!search){
+      error.textContent="Enter a job title and an optional city or region, not a contact detail or link.";
+      return;
+    }
+    error.textContent="";
+    element<HTMLInputElement>("preferred-role").value=search.role;
+    element<HTMLInputElement>("job-location").value=search.location;
+    element<HTMLSelectElement>("job-experience").value=search.experience;
+    heading.textContent="Matching LinkedIn postings · "+search.role;
+    liveLink.href=search.url;
+    summary.replaceChildren();
+    for(const label of [search.role,search.location||"Any location",search.experienceLabel])add(summary,"span",label).className="job-skill";
     panel.querySelector("iframe")?.remove();
     if(!embeddedSearchEnabled){instructions.textContent="Embedded listings are unavailable until the search engine is configured. Use the live LinkedIn link above.";return;}
-    instructions.textContent="Google-indexed listings · Check posting availability and requirements on LinkedIn. Ads may appear.";
-    // Use only the same validated keywords and location as the LinkedIn link.
-    const terms=new URL(role.url).searchParams;
-    const query=[terms.get("keywords"),terms.get("location")].filter(Boolean).join(" ");
+    instructions.textContent=search.experience==="any"?"Google-indexed listings · Check availability and requirements on LinkedIn. Ads may appear.":"Experience filters use indexed wording, not verified requirements. Check the original posting; ads may appear. The live LinkedIn link opens the role and location.";
+    // The query uses only user-selected role/location and public filter keywords.
     const frame=document.createElement("iframe");
     frame.className="job-search-frame";
-    frame.title="LinkedIn job postings for "+role.title;
+    frame.title="LinkedIn job postings for "+search.role;
     frame.sandbox.add("allow-scripts","allow-popups","allow-popups-to-escape-sandbox");
     frame.referrerPolicy="no-referrer";
-    frame.src="/job-search-results?"+new URLSearchParams({q:query});
+    frame.src="/job-search-results?"+new URLSearchParams({q:search.query});
     panel.append(frame);
   };
+  filters.addEventListener("submit",e=>{e.preventDefault();show();});
+  resetFilters.addEventListener("click",()=>{filterRole.value=valid[0].title;filterLocation.value="";filterExperience.value="any";show();});
   add(out,"h3","Recommended roles");
   const grid=add(out,"div","");grid.className="job-role-grid";
   for(const [index,role] of valid.entries()){
@@ -144,20 +176,18 @@ function renderJobSearches(showValidation=false,startSearch=false):string|null{
     if(role.basis==="Résumé title")add(card,"p","Role title detected in the uploaded résumé.").className="subtle";
     else if(role.basis==="Skill-based suggestion")add(card,"p","Relevant skills: "+(role.evidence.join(", ")||"based on available résumé text")).className="subtle";
     else add(card,"p","Your requested job search.").className="subtle";
-    if(location)add(card,"p","Location: "+location).className="subtle";
-    else add(card,"p","Location: LinkedIn's default / choose on LinkedIn").className="subtle";
     if(embeddedSearchEnabled){
       const button=add(card,"button","Show matching jobs") as HTMLButtonElement;
-      button.type="button";button.addEventListener("click",()=>{show(role);panel.scrollIntoView({block:"start",behavior:"smooth"});});
+      button.type="button";button.addEventListener("click",()=>{filterRole.value=role.title;show();panel.scrollIntoView({block:"start",behavior:"smooth"});});
     }else{
       const link=add(card,"a","View live jobs on LinkedIn ↗") as HTMLAnchorElement;
       link.href=role.url;link.target="_blank";link.rel="noopener noreferrer";link.className="button";
     }
   }
-  if(startSearch)show(valid[0]);
+  if(startSearch)show();
   return valid[0].url;
 }
-for(const id of ["resume","preferred-role","job-location"]){element(id).addEventListener("change",()=>renderJobSearches());}
+for(const id of ["resume","preferred-role","job-location","job-experience"]){element(id).addEventListener("change",()=>renderJobSearches());}
 element("match-form").addEventListener("submit",e=>{
   e.preventDefault();
   renderJobSearches(true,true);
