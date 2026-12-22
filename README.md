@@ -1,4 +1,4 @@
-# Public Career & Email Assistant
+# MOT AI — Career & Email Assistant
 
 A deployable starter for a multi-user career assistant exposed through an MCP server.
 

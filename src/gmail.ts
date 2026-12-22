@@ -1,4 +1,5 @@
 import { createEmailModel, EmailModelError } from "./openai-email-agent.js";
+import { brandIcon, brandMarkup, brandStyles } from "./brand.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extractAlert, extractResumeDocument, extractSkills, htmlToText, PDF_MAX, rankJobs, RESUME_MAX, summarizeEmail } from "./career.js";
@@ -46,11 +47,11 @@ function page(res: ServerResponse, status: number, content: string, summaryAgent
     "Referrer-Policy": "same-origin",
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"+(summaryAgent?"; script-src 'self'; connect-src 'self'":"")
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"+(summaryAgent?"; script-src 'self'; connect-src 'self'":"")
   });
-  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Career &amp; Email Assistant</title><style>
+  res.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MOT AI · Gmail assistant</title>${brandIcon}<style>
   *{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;background:#f4f6fa;color:#18263b;margin:0}main{max-width:820px;margin:auto;padding:36px 22px}header{border-bottom:1px solid #d7dfeb;padding-bottom:15px;margin-bottom:28px}h1{font-size:1.8rem;line-height:1.2;margin:0 0 12px}h2{font-size:1.25rem;margin-top:25px}a{color:#174c9a}form{margin:12px 0}button,.button{background:#174c9a;color:white;border:0;border-radius:7px;padding:10px 16px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}button.secondary{background:#e7edf5;color:#23405f}section,article{background:white;border:1px solid #dbe2ed;border-radius:12px;padding:20px;margin:12px 0}p{margin:8px 0}small,.muted{color:#536478}.nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center}textarea{display:block;width:100%;font:inherit;padding:12px;border:1px solid #a8b6c9;border-radius:7px;resize:vertical}details{margin:14px 0}summary{cursor:pointer;font-weight:600}ul{padding-left:24px}input{font:inherit;width:min(100%,420px);padding:10px;border:1px solid #a8b6c9;border-radius:7px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}label{display:block;font-weight:600}.notice{border-left:4px solid #174c9a;padding:9px 14px;background:#e8effa}.message-title{font-weight:650;overflow-wrap:anywhere}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #e1a822;outline-offset:3px}
-  </style><main><header><h1>Career &amp; Email Assistant</h1><p class="muted">Private Gmail connection · Test version</p></header>${content}<footer style="border-top:1px solid #d7dfeb;margin-top:24px;padding:16px 0"><a href="/privacy">Privacy notice</a> · <a href="/terms">Beta terms</a> · <a href="/">Guest tools</a></footer></main>${summaryAgent?'<script type="module" src="/assets/gmail-summary.js"></script>':""}</html>`);
+  ${brandStyles}</style><main><header>${brandMarkup}<h1>Gmail assistant</h1><p class="muted">Private Gmail connection · Test version</p></header>${content}<footer style="border-top:1px solid #d7dfeb;margin-top:24px;padding:16px 0"><a href="/privacy">Privacy notice</a> · <a href="/terms">Beta terms</a> · <a href="/">Guest tools</a></footer></main>${summaryAgent?'<script type="module" src="/assets/gmail-summary.js"></script>':""}</html>`);
 }
 
 function redirect(res: ServerResponse, target: string) {
